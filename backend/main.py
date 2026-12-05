@@ -12,7 +12,8 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request, Response, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from database import init_db
+import env_config
+from database import init_db, DATABASE_URL
 
 # ── Sentry Error Tracking ───────────────────────────────────────────────────────
 SENTRY_DSN = os.getenv("SENTRY_DSN", "")
@@ -45,9 +46,9 @@ logger = logging.getLogger("velyrion")
 
 # ── Configuration ───────────────────────────────────────────────────────────────
 
-API_KEY = os.getenv("VELYRION_API_KEY", "")  # Optional — empty means no auth
-_ENV = os.getenv("ENV", os.getenv("RAILWAY_ENVIRONMENT", "development")).lower()
-_IS_PRODUCTION = _ENV in ("production", "prod")
+API_KEY = os.getenv("VELYRION_API_KEY", "")  # Optional — empty means no global key
+_ENV = env_config.ENV_NAME
+_IS_PRODUCTION = env_config.IS_STRICT
 
 # CORS configuration with robust production defaults
 DEFAULT_ORIGINS = [
@@ -293,6 +294,8 @@ async def health_check():
     return {
         "status": "healthy",
         "version": "3.0.0",
+        "environment": env_config.ENV_NAME,
+        "database": "postgresql" if "postgresql" in DATABASE_URL else "sqlite",
         "uptime": "operational",
         "websocket_clients": ws_manager.client_count,
         "jwt_configured": bool(os.getenv("JWT_SECRET", "").strip()),

@@ -1,0 +1,28 @@
+name: Promotion Gate (dev -> uat -> prod)
+
+on:
+  pull_request:
+    branches: [uat, main]
+
+jobs:
+  enforce-promotion-path:
+    name: Enforce Strict Promotion Order
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify PR source branch follows dev -> uat -> main
+        run: |
+          BASE="${{ github.base_ref }}"
+          HEAD="${{ github.head_ref }}"
+          echo "Checking promotion PR: $HEAD -> $BASE"
+
+          if [ "$BASE" = "uat" ] && [ "$HEAD" != "dev" ]; then
+            echo "::error::Blocked! Only the 'dev' branch can promote into 'uat'. Merge your changes into 'dev' first."
+            exit 1
+          fi
+
+          if [ "$BASE" = "main" ] && [ "$HEAD" != "uat" ]; then
+            echo "::error::Blocked! Nothing can go directly into 'main' (prod) from '$HEAD'. Promote dev -> uat -> main."
+            exit 1
+          fi
+
+          echo "Promotion path verified: $HEAD -> $BASE"

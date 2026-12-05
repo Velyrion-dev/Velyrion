@@ -15,14 +15,15 @@ from models import User, UserRole
 
 # ── Configuration ────────────────────────────────────────────────────────────
 
+import env_config
+
 _jwt_secret = os.getenv("JWT_SECRET", "").strip()
 if not _jwt_secret:
     import logging
     import warnings
-    _env_mode = os.getenv("ENV", os.getenv("RAILWAY_ENVIRONMENT", "development")).lower()
-    if _env_mode in ("production", "prod"):
+    if env_config.IS_STRICT:
         logging.getLogger("velyrion.auth").critical(
-            "JWT_SECRET is NOT set in production! Ephemeral keys invalidate all sessions on restart."
+            f"JWT_SECRET is NOT set in {env_config.ENV_NAME}! Ephemeral keys invalidate all sessions on restart."
         )
     warnings.warn("JWT_SECRET not set — using dev-only fallback. NEVER use in production!", stacklevel=2)
     _jwt_secret = "velyrion-dev-only-NOT-FOR-PRODUCTION-" + os.urandom(8).hex()

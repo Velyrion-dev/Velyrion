@@ -1,6 +1,7 @@
 """Database configuration — async SQLAlchemy with SQLite (dev) or Neon/PostgreSQL (prod)."""
 
 import os
+import env_config  # noqa: F401 — loads .env before reading DATABASE_URL
 from urllib.parse import urlparse, parse_qsl, urlencode, urlunparse
 from sqlalchemy import inspect, text
 from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker, AsyncSession

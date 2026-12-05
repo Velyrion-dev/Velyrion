@@ -2,9 +2,9 @@ name: Velyrion CI
 
 on:
   push:
-    branches: [main]
+    branches: [dev, uat, main]
   pull_request:
-    branches: [main]
+    branches: [dev, uat, main]
 
 jobs:
   frontend:

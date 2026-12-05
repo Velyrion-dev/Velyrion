@@ -89,8 +89,8 @@ async def _authorize_event_ingestion(request: Request, db: AsyncSession) -> tupl
             raise HTTPException(status_code=401, detail="Invalid or expired Bearer token")
         raise HTTPException(status_code=401, detail="Invalid credentials")
 
-    is_prod = os.getenv("ENV", os.getenv("RAILWAY_ENVIRONMENT", "development")).lower() in ("production", "prod")
-    if is_prod or os.getenv("REQUIRE_SDK_AUTH", "").lower() == "true":
+    import env_config
+    if env_config.IS_STRICT or os.getenv("REQUIRE_SDK_AUTH", "").lower() == "true":
         raise HTTPException(status_code=401, detail="Authentication required: pass x-api-key or Bearer token")
 
     return None, None

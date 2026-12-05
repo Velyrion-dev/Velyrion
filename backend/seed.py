@@ -405,16 +405,19 @@ AGENT_TASKS = {
 
 async def seed():
     import os
+    import env_config
     from database import init_db
     await init_db()
 
-    # In production, only create schema — never seed demo data with known passwords
-    env = os.getenv("ENV", os.getenv("RAILWAY_ENVIRONMENT", "development"))
-    if env.lower() in ("production", "prod"):
-        print("⚠ Production mode — skipping demo data seed (security)")
+    # Never seed demo data or drop tables in UAT or Production
+    if env_config.IS_PROD:
+        print("Production mode — schema verified, skipping demo data seed.")
+        return
+    if env_config.IS_UAT:
+        print("UAT mode — schema verified, skipping destructive reset/demo seed.")
         return
 
-    # Development/staging: drop and recreate for fresh demo data
+    # Development/local only: drop and recreate for fresh demo data
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.drop_all)
         await conn.run_sync(Base.metadata.create_all)
