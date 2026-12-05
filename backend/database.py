@@ -33,11 +33,16 @@ _engine_kwargs: dict = {
     "pool_pre_ping": True,
 }
 if "postgresql+asyncpg://" in DATABASE_URL:
-    # Neon serverless closes idle connections after ~5 minutes; recycle proactively at 4 minutes
+    # Neon serverless closes idle connections after ~5 minutes; recycle proactively at 4 minutes.
+    # Disable asyncpg's prepared statement cache so Neon's PgBouncer transaction pooler never hangs/errors.
     _engine_kwargs.update({
         "pool_recycle": 240,
         "pool_size": 5,
         "max_overflow": 10,
+        "connect_args": {
+            "statement_cache_size": 0,
+            "prepared_statement_cache_size": 0,
+        },
     })
 
 engine = create_async_engine(DATABASE_URL, **_engine_kwargs)
@@ -67,14 +72,37 @@ _COLUMN_MIGRATIONS = [
 
 def _apply_column_migrations(sync_conn) -> None:
     """Idempotently add new nullable columns to existing SQLite/PostgreSQL tables."""
+    if sync_conn.dialect.name == "postgresql":
+        rows = sync_conn.execute(
+            text(
+                "SELECT table_name, column_name "
+                "FROM information_schema.columns "
+                "WHERE table_schema = current_schema()"
+            )
+        ).fetchall()
+        table_cols: dict[str, set[str]] = {}
+        for tname, cname in rows:
+            table_cols.setdefault(tname, set()).add(cname)
+        for table_name, col_name, col_type in _COLUMN_MIGRATIONS:
+            cols = table_cols.get(table_name)
+            if cols is not None and col_name not in cols:
+                sync_conn.execute(
+                    text(f"ALTER TABLE {table_name} ADD COLUMN IF NOT EXISTS {col_name} {col_type}")
+                )
+                cols.add(col_name)
+        return
+
     inspector = inspect(sync_conn)
     existing_tables = set(inspector.get_table_names())
+    cols_cache: dict[str, set[str]] = {}
     for table_name, col_name, col_type in _COLUMN_MIGRATIONS:
         if table_name not in existing_tables:
             continue
-        existing_cols = {c["name"] for c in inspector.get_columns(table_name)}
-        if col_name not in existing_cols:
+        if table_name not in cols_cache:
+            cols_cache[table_name] = {c["name"] for c in inspector.get_columns(table_name)}
+        if col_name not in cols_cache[table_name]:
             sync_conn.execute(text(f"ALTER TABLE {table_name} ADD COLUMN {col_name} {col_type}"))
+            cols_cache[table_name].add(col_name)
 
 
 async def init_db():
