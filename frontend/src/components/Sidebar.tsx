@@ -137,7 +137,22 @@ export default function Sidebar({ className = "" }: { className?: string }) {
         <div className="sidebar-logo-text">
           <h1>
             VELYRION
-            <span className="sidebar-logo-badge">Enterprise</span>
+            <span
+              className="sidebar-logo-badge"
+              style={
+                process.env.NEXT_PUBLIC_APP_ENV === "uat"
+                  ? { background: "rgba(245, 158, 11, 0.18)", color: "#f59e0b", borderColor: "rgba(245, 158, 11, 0.35)" }
+                  : process.env.NEXT_PUBLIC_APP_ENV === "dev"
+                  ? { background: "rgba(59, 130, 246, 0.18)", color: "#60a5fa", borderColor: "rgba(59, 130, 246, 0.35)" }
+                  : undefined
+              }
+            >
+              {process.env.NEXT_PUBLIC_APP_ENV === "uat"
+                ? "UAT"
+                : process.env.NEXT_PUBLIC_APP_ENV === "dev"
+                ? "DEV"
+                : "Enterprise"}
+            </span>
           </h1>
           <p>Agent Governance Layer</p>
         </div>
