@@ -1,5 +1,6 @@
 """Policy Engine Router — DB-persisted, org-scoped governance policies with YAML template defaults."""
 
+import importlib.util
 import re
 import yaml
 from pathlib import Path
@@ -285,14 +286,36 @@ class EvalViolation(BaseModel):
     policy_file: str
 
 
+_CACHED_POLICY_CLS = None
+
+
+def _load_policy_class():
+    """Load sdk/velyrion/policy.py directly without executing sdk/velyrion/__init__.py (avoids requests dep)."""
+    global _CACHED_POLICY_CLS
+    if _CACHED_POLICY_CLS is not None:
+        return _CACHED_POLICY_CLS
+
+    candidate_paths = [
+        Path(__file__).parent.parent.parent / "sdk" / "velyrion" / "policy.py",
+        Path(__file__).parent.parent / "sdk" / "velyrion" / "policy.py",
+    ]
+    for policy_file in candidate_paths:
+        if policy_file.exists():
+            spec = importlib.util.spec_from_file_location("velyrion_policy_standalone", policy_file)
+            if spec and spec.loader:
+                mod = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(mod)
+                _CACHED_POLICY_CLS = mod.Policy
+                return _CACHED_POLICY_CLS
+
+    from velyrion.policy import Policy  # Fallback if velyrion package is pip-installed
+    _CACHED_POLICY_CLS = Policy
+    return _CACHED_POLICY_CLS
+
+
 def evaluate_policy_rows(rows: list[GovernancePolicy], req_kwargs: dict) -> list[EvalViolation]:
     """Evaluate a list of DB GovernancePolicy rows using the SDK Policy evaluator."""
-    import sys
-    sdk_dir = str(Path(__file__).parent.parent.parent / "sdk")
-    if sdk_dir not in sys.path:
-        sys.path.insert(0, sdk_dir)
-
-    from velyrion.policy import Policy
+    Policy = _load_policy_class()
 
     all_violations: list[EvalViolation] = []
     for row in rows:
