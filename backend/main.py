@@ -137,15 +137,30 @@ app.add_middleware(
 rate_limit_store: dict[str, list[float]] = {}
 
 
+def _get_client_ip(request: Request) -> str:
+    xff = request.headers.get("x-forwarded-for", "").strip()
+    if xff:
+        return xff.split(",")[0].strip()
+    real_ip = request.headers.get("x-real-ip", "").strip()
+    if real_ip:
+        return real_ip
+    return request.client.host if request.client else "unknown"
+
+
 @app.middleware("http")
 async def request_middleware(request: Request, call_next):
     # Generate request ID
     request_id = str(uuid.uuid4())[:8]
     start_time = time.time()
-    client_ip = request.client.host if request.client else "unknown"
+    client_ip = _get_client_ip(request)
 
-    # Rate limiting (per-IP, sliding window)
+    # Rate limiting (per-IP, sliding window with stale-entry eviction)
     now = time.time()
+    if len(rate_limit_store) > 5000:
+        stale_keys = [ip for ip, ts in rate_limit_store.items() if not ts or now - ts[-1] >= 60]
+        for ip in stale_keys:
+            rate_limit_store.pop(ip, None)
+
     window = rate_limit_store.get(client_ip, [])
     window = [t for t in window if now - t < 60]
     if len(window) >= RATE_LIMIT_RPM:
@@ -280,6 +295,7 @@ async def health_check():
         "version": "3.0.0",
         "uptime": "operational",
         "websocket_clients": ws_manager.client_count,
+        "jwt_configured": bool(os.getenv("JWT_SECRET", "").strip()),
     }
 
 
@@ -287,8 +303,7 @@ async def health_check():
 
 @app.websocket("/ws/events")
 async def websocket_events(websocket: WebSocket):
-    """Real-time event stream — requires ?token=JWT for authentication."""
-    # Authenticate via query param
+    """Real-time org-scoped event stream — requires ?token=JWT for authentication."""
     token = websocket.query_params.get("token")
     if not token:
         await websocket.close(code=1008, reason="Authentication required. Pass ?token=JWT")
@@ -296,15 +311,27 @@ async def websocket_events(websocket: WebSocket):
 
     try:
         from auth import decode_token
+        from database import async_session
+        from models import User
+        from routers.user_scope import get_user_org_id
+
         payload = decode_token(token)
-        if payload.get("type") != "access":
+        if payload.get("type") != "access" or not payload.get("sub"):
             await websocket.close(code=1008, reason="Invalid token type")
             return
+
+        async with async_session() as db:
+            user = await db.get(User, payload["sub"])
+            if not user:
+                await websocket.close(code=1008, reason="User not found")
+                return
+            org_id = await get_user_org_id(user, db)
+            user_id = user.user_id
     except Exception:
         await websocket.close(code=1008, reason="Invalid or expired token")
         return
 
-    await ws_manager.connect(websocket)
+    await ws_manager.connect(websocket, user_id=user_id, org_id=org_id)
     try:
         while True:
             # Keep connection alive, listen for client messages (ping/filter)

@@ -405,9 +405,8 @@ AGENT_TASKS = {
 
 async def seed():
     import os
-    async with engine.begin() as conn:
-        # Always create tables (safe — create_all is idempotent)
-        await conn.run_sync(Base.metadata.create_all)
+    from database import init_db
+    await init_db()
 
     # In production, only create schema — never seed demo data with known passwords
     env = os.getenv("ENV", os.getenv("RAILWAY_ENVIRONMENT", "development"))

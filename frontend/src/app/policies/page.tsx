@@ -1,15 +1,17 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useCallback } from "react";
 import { api } from "@/lib/api";
 import { usePermissions } from "@/lib/auth";
+import { useToast } from "@/components/ToastProvider";
 import {
   FileCode,
   Play,
   CheckCircle2,
-  AlertTriangle,
   Lock,
-  Shield,
-  Layers
+  Layers,
+  Plus,
+  Trash2,
+  X,
 } from "lucide-react";
 
 interface PolicySummary {
@@ -30,8 +32,9 @@ interface PolicyDetail {
 }
 
 export default function PoliciesPage() {
-  const { isAdmin, isOperator, canConfigurePolicies } = usePermissions();
+  const { isAdmin, isOperator, canConfigurePolicies, canManagePolicies } = usePermissions();
   const canTest = canConfigurePolicies || isAdmin || isOperator;
+  const { toast } = useToast();
 
   const [policies, setPolicies] = useState<PolicySummary[]>([]);
   const [selectedPolicy, setSelectedPolicy] = useState<PolicyDetail | null>(null);
@@ -42,23 +45,90 @@ export default function PoliciesPage() {
   const [evalTool, setEvalTool] = useState("");
   const [evaluating, setEvaluating] = useState(false);
 
-  useEffect(() => {
-    api.getPolicies().then(p => {
-      setPolicies(p);
-      if (p.length > 0) {
-        loadPolicy(p[0].filename);
-      }
-      setLoading(false);
-    }).catch(() => setLoading(false));
-  }, []);
+  // Create Policy Form State
+  const [showCreate, setShowCreate] = useState(false);
+  const [newName, setNewName] = useState("");
+  const [newAgents, setNewAgents] = useState("*");
+  const [ruleName, setRuleName] = useState("");
+  const [ruleCondition, setRuleCondition] = useState("task contains 'export'");
+  const [ruleAction, setRuleAction] = useState("BLOCK");
+  const [ruleSeverity, setRuleSeverity] = useState("HIGH");
+  const [ruleMessage, setRuleMessage] = useState("");
+  const [creating, setCreating] = useState(false);
 
-  const loadPolicy = async (filename: string) => {
+  const loadPolicy = useCallback(async (filename: string) => {
     setSelectedFile(filename);
     try {
       const data = await api.getPolicy(filename);
       setSelectedPolicy(data as PolicyDetail);
     } catch {
       // ignore
+    }
+  }, []);
+
+  const reloadPolicies = useCallback(async (selectFirst = false) => {
+    try {
+      const p = await api.getPolicies();
+      setPolicies(p);
+      if (p.length > 0 && (selectFirst || !selectedFile)) {
+        await loadPolicy(p[0].filename);
+      } else if (p.length === 0) {
+        setSelectedPolicy(null);
+        setSelectedFile("");
+      }
+    } catch {
+      // ignore
+    } finally {
+      setLoading(false);
+    }
+  }, [loadPolicy, selectedFile]);
+
+  useEffect(() => {
+    reloadPolicies(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const handleCreatePolicy = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newName.trim() || !ruleName.trim() || !ruleCondition.trim() || creating) return;
+    setCreating(true);
+    try {
+      const agentList = newAgents.split(",").map(s => s.trim()).filter(Boolean);
+      const res = await api.createPolicy({
+        name: newName.trim(),
+        version: "1.0",
+        agents: agentList.length > 0 ? agentList : ["*"],
+        rules: [{
+          name: ruleName.trim(),
+          condition: ruleCondition.trim(),
+          action: ruleAction,
+          severity: ruleSeverity,
+          message: ruleMessage.trim() || `${ruleName.trim()} triggered`,
+        }],
+      }) as { filename?: string };
+      toast(`Policy '${newName.trim()}' saved`, "success");
+      setShowCreate(false);
+      setNewName("");
+      setRuleName("");
+      setRuleMessage("");
+      await reloadPolicies(false);
+      if (res?.filename) await loadPolicy(res.filename);
+    } catch (err: unknown) {
+      toast(err instanceof Error ? err.message : "Failed to save policy", "error");
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  const handleDeletePolicy = async (filename: string) => {
+    try {
+      await api.deletePolicy(filename);
+      toast(`Policy '${filename}' deleted`, "success");
+      setSelectedPolicy(null);
+      setSelectedFile("");
+      await reloadPolicies(true);
+    } catch (err: unknown) {
+      toast(err instanceof Error ? err.message : "Failed to delete policy", "error");
     }
   };
 
@@ -68,8 +138,8 @@ export default function PoliciesPage() {
     try {
       const result = await api.evaluatePolicy({ agent_id: evalAgent, tool_used: evalTool, confidence_score: 0.5 });
       setEvalResult(result);
-    } catch {
-      // ignore
+    } catch (err: unknown) {
+      toast(err instanceof Error ? err.message : "Evaluation failed", "error");
     } finally {
       setEvaluating(false);
     }
@@ -85,19 +155,80 @@ export default function PoliciesPage() {
 
   return (
     <div>
-      <div className="page-header">
+      <div className="page-header" style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 16 }}>
         <div>
           <h1>Policy-as-Code Engine</h1>
-          <p>Declarative, version-controlled YAML governance rules evaluated deterministically at runtime</p>
+          <p>Declarative governance rules stored per organization and enforced at runtime</p>
         </div>
-        <span className="timestamp">{policies.length} policies loaded</span>
+        <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+          <span className="timestamp">{policies.length} policies active</span>
+          {canManagePolicies && (
+            <button
+              className="btn btn-primary btn-sm"
+              onClick={() => setShowCreate(!showCreate)}
+              style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
+            >
+              {showCreate ? <><X style={{ width: 14, height: 14 }} /> Close</> : <><Plus style={{ width: 14, height: 14 }} /> New Policy</>}
+            </button>
+          )}
+        </div>
       </div>
 
       {!canTest && (
         <div style={{ padding: "8px 14px", background: "rgba(100,116,139,0.1)", border: "1px solid rgba(100,116,139,0.2)", borderRadius: 6, marginBottom: 16, display: "flex", alignItems: "center", gap: 8, fontSize: 12, color: "var(--text-muted)" }}>
           <Lock style={{ width: 14, height: 14 }} />
-          <span>Viewer mode: Read-only access to policy configurations. Policy evaluation testing requires Operator or Admin privileges.</span>
+          <span>Viewer mode: Read-only access to policy configurations. Evaluation testing requires Operator or Admin privileges.</span>
         </div>
+      )}
+
+      {showCreate && canManagePolicies && (
+        <form onSubmit={handleCreatePolicy} className="card" style={{ padding: 20, marginBottom: 20 }}>
+          <h3 style={{ margin: "0 0 12px", fontSize: 15 }}>Create Custom Runtime Policy</h3>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, marginBottom: 12 }}>
+            <div>
+              <label style={{ fontSize: 11, color: "var(--text-muted)", display: "block", marginBottom: 4 }}>Policy Name</label>
+              <input className="search-input" value={newName} onChange={e => setNewName(e.target.value)} placeholder="e.g. Customer PII Guardrail" required />
+            </div>
+            <div>
+              <label style={{ fontSize: 11, color: "var(--text-muted)", display: "block", marginBottom: 4 }}>Target Agents (* for all)</label>
+              <input className="search-input" value={newAgents} onChange={e => setNewAgents(e.target.value)} placeholder="*, agent-001" />
+            </div>
+            <div>
+              <label style={{ fontSize: 11, color: "var(--text-muted)", display: "block", marginBottom: 4 }}>Rule Name</label>
+              <input className="search-input" value={ruleName} onChange={e => setRuleName(e.target.value)} placeholder="e.g. Block Bulk Export" required />
+            </div>
+            <div>
+              <label style={{ fontSize: 11, color: "var(--text-muted)", display: "block", marginBottom: 4 }}>Condition Expression</label>
+              <input className="search-input" value={ruleCondition} onChange={e => setRuleCondition(e.target.value)} placeholder="task contains 'export' OR token_cost > 50000" required />
+            </div>
+            <div>
+              <label style={{ fontSize: 11, color: "var(--text-muted)", display: "block", marginBottom: 4 }}>Enforcement Action</label>
+              <select className="filter-select" value={ruleAction} onChange={e => setRuleAction(e.target.value)} style={{ width: "100%" }}>
+                <option value="BLOCK">BLOCK</option>
+                <option value="REQUIRE_APPROVAL">REQUIRE_APPROVAL</option>
+                <option value="KILL">KILL</option>
+                <option value="WARN">WARN</option>
+                <option value="THROTTLE">THROTTLE</option>
+              </select>
+            </div>
+            <div>
+              <label style={{ fontSize: 11, color: "var(--text-muted)", display: "block", marginBottom: 4 }}>Severity</label>
+              <select className="filter-select" value={ruleSeverity} onChange={e => setRuleSeverity(e.target.value)} style={{ width: "100%" }}>
+                <option value="CRITICAL">CRITICAL</option>
+                <option value="HIGH">HIGH</option>
+                <option value="MEDIUM">MEDIUM</option>
+                <option value="LOW">LOW</option>
+              </select>
+            </div>
+          </div>
+          <div style={{ marginBottom: 12 }}>
+            <label style={{ fontSize: 11, color: "var(--text-muted)", display: "block", marginBottom: 4 }}>Violation Message</label>
+            <input className="search-input" value={ruleMessage} onChange={e => setRuleMessage(e.target.value)} placeholder="Human-readable reason displayed when rule triggers" />
+          </div>
+          <button type="submit" className="btn btn-primary btn-sm" disabled={creating}>
+            {creating ? "Saving Policy..." : "Save & Enforce Policy"}
+          </button>
+        </form>
       )}
 
       {/* Policy List */}
@@ -111,7 +242,7 @@ export default function PoliciesPage() {
             {loading ? (
               <div style={{ padding: 20 }}><div className="loading-shimmer" /></div>
             ) : policies.length === 0 ? (
-              <div style={{ padding: 30, textAlign: "center", color: "var(--text-muted)" }}>No policies found in repository</div>
+              <div style={{ padding: 30, textAlign: "center", color: "var(--text-muted)" }}>No policies configured for this organization</div>
             ) : (
               policies.map(p => (
                 <div
@@ -199,18 +330,30 @@ export default function PoliciesPage() {
         <div>
           {selectedPolicy ? (
             <div className="card" style={{ padding: 0 }}>
-              <div style={{ padding: "16px 20px", borderBottom: "1px solid var(--border-color)", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <div style={{ padding: "16px 20px", borderBottom: "1px solid var(--border-color)", display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
                 <div>
                   <h3 style={{ margin: 0, fontSize: 16 }}>{selectedPolicy.policy.name}</h3>
                   <span style={{ fontSize: 11, color: "var(--text-muted)" }}>
                     Version {selectedPolicy.policy.version} · Applies to: {selectedPolicy.policy.agents.join(", ")}
                   </span>
                 </div>
-                <code style={{ fontSize: 11, padding: "4px 10px", borderRadius: 6, background: "var(--bg-secondary)", color: "var(--accent-cyan)" }}>
-                  {selectedFile}
-                </code>
+                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  <code style={{ fontSize: 11, padding: "4px 10px", borderRadius: 6, background: "var(--bg-secondary)", color: "var(--accent-cyan)" }}>
+                    {selectedFile}
+                  </code>
+                  {canManagePolicies && selectedFile && (
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      onClick={() => handleDeletePolicy(selectedFile)}
+                      style={{ color: "var(--accent-red)", display: "inline-flex", alignItems: "center", gap: 4 }}
+                      title="Delete policy"
+                    >
+                      <Trash2 style={{ width: 13, height: 13 }} />
+                    </button>
+                  )}
+                </div>
               </div>
-              {/* Rules */}
               {selectedPolicy.policy.rules.map((rule, idx) => (
                 <div key={idx} style={{ padding: "16px 20px", borderBottom: "1px solid var(--border-color)" }}>
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
@@ -237,7 +380,7 @@ export default function PoliciesPage() {
             <div className="card" style={{ padding: 60, textAlign: "center", color: "var(--text-muted)" }}>
               <FileCode style={{ width: 44, height: 44, margin: "0 auto 16px", color: "var(--text-muted)" }} />
               <h3>Select a policy to view its rules</h3>
-              <p>Policies are declarative governance contracts defined in YAML.</p>
+              <p>Policies are declarative governance contracts enforced in real time.</p>
             </div>
           )}
         </div>

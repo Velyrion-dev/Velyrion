@@ -37,7 +37,7 @@ const PLATFORMS: Platform[] = [
 
 from velyrion import Velyrion
 
-v = Velyrion(api_url="${API_BASE}")
+v = Velyrion(api_url="${API_BASE}", api_key="vlr_sk_your_org_key")
 v.wrap(agent, agent_id="my-agent")
 
 # Every agent tool execution and completion is now strictly governed`,
@@ -52,7 +52,7 @@ v.wrap(agent, agent_id="my-agent")
 from velyrion import Velyrion
 
 client = OpenAI()
-v = Velyrion(api_url="${API_BASE}")
+v = Velyrion(api_url="${API_BASE}", api_key="vlr_sk_your_org_key")
 v.wrap(client, agent_id="openai-agent")
 
 # Every chat completion is now audited against policies
@@ -71,7 +71,7 @@ response = client.chat.completions.create(
 from velyrion import Velyrion
 
 client = Anthropic()
-v = Velyrion(api_url="${API_BASE}")
+v = Velyrion(api_url="${API_BASE}", api_key="vlr_sk_your_org_key")
 v.wrap(client, agent_id="claude-agent")
 
 response = client.messages.create(
@@ -90,7 +90,7 @@ response = client.messages.create(
 from velyrion import Velyrion
 
 agent = AgentExecutor(agent=my_agent, tools=tools)
-v = Velyrion(api_url="${API_BASE}")
+v = Velyrion(api_url="${API_BASE}", api_key="vlr_sk_your_org_key")
 v.wrap(agent, agent_id="langchain-agent")
 
 result = agent.invoke({"input": "Perform database audit"})`,
@@ -105,7 +105,7 @@ result = agent.invoke({"input": "Perform database audit"})`,
 //
 // Method: POST
 // URL: ${API_BASE}/api/agent/event
-// Headers: Content-Type: application/json
+// Headers: Content-Type: application/json, x-api-key: vlr_sk_your_org_key
 // Body (JSON):
 {
   "agent_id": "n8n-workflow-001",
@@ -125,6 +125,7 @@ result = agent.invoke({"input": "Perform database audit"})`,
 //
 // URL: ${API_BASE}/api/agent/event
 // Method: POST
+// Headers: x-api-key: vlr_sk_your_org_key
 // Body type: JSON
 // Request content:
 {
@@ -141,6 +142,7 @@ result = agent.invoke({"input": "Perform database audit"})`,
     color: "#3b82f6",
     description: "Universal REST endpoint — compatible with any language, framework, or orchestrator.",
     code: `curl -X POST ${API_BASE}/api/agent/event \\
+  -H "x-api-key: vlr_sk_your_org_key" \\
   -H "Content-Type: application/json" \\
   -d '{
     "agent_id": "my-agent-001",

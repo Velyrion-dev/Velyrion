@@ -1,14 +1,15 @@
 """Agent Registry Router — CRUD operations for AI agent profiles (auth-protected)."""
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from database import get_db
 from models import Agent, AgentStatus, User
 from schemas import AgentCreate, AgentUpdate, AgentResponse
-from auth import get_current_user
+from auth import get_current_user, decode_token
 from models import AgentGroupMember, AgentGroupAssignment
 from routers.user_scope import get_user_org_id, get_user_agent_ids, require_operator_access
+from routers.api_keys import resolve_sdk_org_id
 
 router = APIRouter(prefix="/api/agents", tags=["agents"])
 
@@ -64,14 +65,41 @@ async def register_agent(
     return agent
 
 
+async def _resolve_agent_viewer(request: Request, db: AsyncSession) -> list[str]:
+    """Allow JWT user OR org-scoped `vlr_sk_...` SDK API key (for SDK CLI)."""
+    sdk_org_id = await resolve_sdk_org_id(request, db)
+    if sdk_org_id:
+        if sdk_org_id == "__legacy__":
+            rows = (await db.execute(select(Agent.agent_id))).all()
+        else:
+            rows = (await db.execute(select(Agent.agent_id).where(Agent.org_id == sdk_org_id))).all()
+        return [r[0] for r in rows]
+
+    auth_hdr = request.headers.get("authorization", "").strip()
+    if not auth_hdr.lower().startswith("bearer "):
+        raise HTTPException(status_code=401, detail="Not authenticated. Provide a Bearer token or x-api-key.")
+    try:
+        payload = decode_token(auth_hdr[7:].strip())
+        if payload.get("type") != "access" or not payload.get("sub"):
+            raise HTTPException(status_code=401, detail="Invalid token")
+        user = await db.get(User, payload["sub"])
+        if not user:
+            raise HTTPException(status_code=401, detail="User not found")
+        return await get_user_agent_ids(user, db)
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(status_code=401, detail="Token expired or invalid")
+
+
 @router.get("", response_model=list[AgentResponse])
 async def list_agents(
+    request: Request,
     department: str | None = None,
     status: str | None = None,
-    user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    allowed_ids = await get_user_agent_ids(user, db)
+    allowed_ids = await _resolve_agent_viewer(request, db)
     if not allowed_ids:
         return []
     stmt = select(Agent).where(Agent.agent_id.in_(allowed_ids)).order_by(Agent.created_at.desc())
@@ -86,10 +114,14 @@ async def list_agents(
 @router.get("/{agent_id}", response_model=AgentResponse)
 async def get_agent(
     agent_id: str,
-    user: User = Depends(get_current_user),
+    request: Request,
     db: AsyncSession = Depends(get_db),
 ):
-    return await _get_user_agent(agent_id, user, db)
+    allowed_ids = await _resolve_agent_viewer(request, db)
+    agent = await db.get(Agent, agent_id)
+    if not agent or agent.agent_id not in allowed_ids:
+        raise HTTPException(status_code=404, detail="Agent not found")
+    return agent
 
 
 @router.put("/{agent_id}", response_model=AgentResponse)

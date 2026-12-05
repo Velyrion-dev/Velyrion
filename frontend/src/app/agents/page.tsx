@@ -24,7 +24,7 @@ export default function AgentsPage() {
   const [deptFilter, setDeptFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
   const { toast } = useToast();
-  const { canKillAgents, canRegisterAgents } = usePermissions();
+  const { canKillAgents, canRegisterAgents, canManageAgents } = usePermissions();
 
   const reload = useCallback(() => {
     api.getAgents().then(setAgents).finally(() => setLoading(false));
@@ -227,39 +227,49 @@ export default function AgentsPage() {
                   </td>
                   <td>
                     <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                      {canKillAgents ? (
+                      {canManageAgents ? (
                         a.status === "ACTIVE" ? (
                           <>
+                            {canKillAgents && (
+                              <button
+                                className="btn btn-sm"
+                                onClick={async (e) => {
+                                  e.stopPropagation();
+                                  try {
+                                    await api.killAgent(a.agent_id, "Manual kill");
+                                    reload();
+                                    toast("Agent terminated by administrator");
+                                  } catch (err: unknown) {
+                                    toast(err instanceof Error ? err.message : "Failed to kill agent", "error");
+                                  }
+                                }}
+                                style={{
+                                  fontSize: 11,
+                                  padding: "4px 8px",
+                                  background: "rgba(239,68,68,0.12)",
+                                  color: "var(--accent-red)",
+                                  border: "1px solid rgba(239,68,68,0.25)",
+                                  cursor: "pointer",
+                                  borderRadius: 4,
+                                  display: "flex",
+                                  alignItems: "center",
+                                  gap: 4,
+                                }}
+                              >
+                                <PowerOff style={{ width: 11, height: 11 }} /> Kill
+                              </button>
+                            )}
                             <button
                               className="btn btn-sm"
                               onClick={async (e) => {
                                 e.stopPropagation();
-                                await api.killAgent(a.agent_id, "Manual kill");
-                                reload();
-                                toast("Agent terminated by operator");
-                              }}
-                              style={{
-                                fontSize: 11,
-                                padding: "4px 8px",
-                                background: "rgba(239,68,68,0.12)",
-                                color: "var(--accent-red)",
-                                border: "1px solid rgba(239,68,68,0.25)",
-                                cursor: "pointer",
-                                borderRadius: 4,
-                                display: "flex",
-                                alignItems: "center",
-                                gap: 4,
-                              }}
-                            >
-                              <PowerOff style={{ width: 11, height: 11 }} /> Kill
-                            </button>
-                            <button
-                              className="btn btn-sm"
-                              onClick={async (e) => {
-                                e.stopPropagation();
-                                await api.pauseAgent(a.agent_id, "Manual pause");
-                                reload();
-                                toast("Agent quarantined / paused");
+                                try {
+                                  await api.pauseAgent(a.agent_id, "Manual pause");
+                                  reload();
+                                  toast("Agent quarantined / paused");
+                                } catch (err: unknown) {
+                                  toast(err instanceof Error ? err.message : "Failed to pause agent", "error");
+                                }
                               }}
                               style={{
                                 fontSize: 11,
@@ -282,9 +292,13 @@ export default function AgentsPage() {
                             className="btn btn-sm"
                             onClick={async (e) => {
                               e.stopPropagation();
-                              await api.unlockAgent(a.agent_id, "Manual unlock");
-                              reload();
-                              toast("Agent boundary restored / unlocked");
+                              try {
+                                await api.unlockAgent(a.agent_id, "Manual unlock");
+                                reload();
+                                toast("Agent boundary restored / unlocked");
+                              } catch (err: unknown) {
+                                toast(err instanceof Error ? err.message : "Failed to unlock agent", "error");
+                              }
                             }}
                             style={{
                               fontSize: 11,

@@ -310,6 +310,17 @@ async def invite_member(
     )
     await db.commit()
 
+    import asyncio, os
+    from engines.alert_engine import send_smtp_email_sync
+    frontend_url = os.getenv("FRONTEND_URL", "https://velyrion.com").rstrip("/")
+    invite_link = f"{frontend_url}/accept-invite?token={token}"
+    await asyncio.to_thread(
+        send_smtp_email_sync,
+        invitation.email,
+        f"Invitation to join {org.name} on VELYRION",
+        f"You have been invited by {user.email} to join {org.name} as {invite_role.value}.\n\nAccept invitation:\n{invite_link}\n\nThis link expires in 7 days.",
+    )
+
     logger.info(f"Invitation sent: {req.email} → {org.name} as {invite_role.value} (by {user.email})")
 
     return {
@@ -317,6 +328,7 @@ async def invite_member(
         "email": invitation.email,
         "role": invite_role.value,
         "token": token,
+        "invite_link": invite_link,
         "expires_at": invitation.expires_at.isoformat(),
         "message": f"Invitation sent to {req.email}",
     }
@@ -383,12 +395,25 @@ async def accept_invitation(
     if invitation.email != user.email.lower():
         raise HTTPException(403, "This invitation was sent to a different email address")
 
-    # Check if already in an org
-    existing = await get_user_membership(user, db)
-    if existing:
-        raise HTTPException(400, "You already belong to an organization. Leave it first.")
+    # Check if already a member of THIS invited org
+    existing_in_org = (await db.execute(
+        select(OrgMembership).where(
+            OrgMembership.org_id == invitation.org_id,
+            OrgMembership.user_id == user.user_id,
+        )
+    )).scalar_one_or_none()
+    if existing_in_org:
+        invitation.accepted = True
+        user.active_org_id = invitation.org_id
+        await db.commit()
+        org = await db.get(Organization, invitation.org_id)
+        return {
+            "message": f"Switched to {org.name if org else 'the organization'}.",
+            "org_id": invitation.org_id,
+            "role": existing_in_org.role.value if hasattr(existing_in_org.role, "value") else str(existing_in_org.role),
+        }
 
-    # Accept
+    # Accept and switch active_org_id to the newly joined organization (multi-org safe)
     invitation.accepted = True
     membership = OrgMembership(
         org_id=invitation.org_id,
@@ -397,8 +422,9 @@ async def accept_invitation(
         invited_by=invitation.invited_by,
     )
     db.add(membership)
+    user.active_org_id = invitation.org_id
 
-    # Migrate user's agents to the org
+    # Migrate any org-less agents owned by user into this org
     agents_result = await db.execute(
         select(Agent).where(Agent.owner_id == user.user_id, Agent.org_id == None)  # noqa: E711
     )

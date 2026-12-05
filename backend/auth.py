@@ -15,9 +15,15 @@ from models import User, UserRole
 
 # ── Configuration ────────────────────────────────────────────────────────────
 
-_jwt_secret = os.getenv("JWT_SECRET", "")
+_jwt_secret = os.getenv("JWT_SECRET", "").strip()
 if not _jwt_secret:
+    import logging
     import warnings
+    _env_mode = os.getenv("ENV", os.getenv("RAILWAY_ENVIRONMENT", "development")).lower()
+    if _env_mode in ("production", "prod"):
+        logging.getLogger("velyrion.auth").critical(
+            "JWT_SECRET is NOT set in production! Ephemeral keys invalidate all sessions on restart."
+        )
     warnings.warn("JWT_SECRET not set — using dev-only fallback. NEVER use in production!", stacklevel=2)
     _jwt_secret = "velyrion-dev-only-NOT-FOR-PRODUCTION-" + os.urandom(8).hex()
 
@@ -44,7 +50,7 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
 
 def create_access_token(user_id: str, email: str, role: str, name: str = "") -> str:
     """Create a short-lived access token (15 min default)."""
-    expire = datetime.utcnow() + timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
+    expire = datetime.now(timezone.utc) + timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
     payload = {
         "sub": user_id,
         "email": email,
@@ -58,7 +64,7 @@ def create_access_token(user_id: str, email: str, role: str, name: str = "") -> 
 
 def create_refresh_token(user_id: str) -> tuple[str, datetime]:
     """Create a long-lived refresh token (7 day default). Returns (token, expires_at)."""
-    expire = datetime.utcnow() + timedelta(days=REFRESH_TOKEN_EXPIRE_DAYS)
+    expire = datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(days=REFRESH_TOKEN_EXPIRE_DAYS)
     payload = {
         "sub": user_id,
         "type": "refresh",

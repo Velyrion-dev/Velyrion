@@ -70,12 +70,16 @@ export default function StatusPage() {
   const checkHealth = async () => {
     setLoading(true);
     const results: ServiceStatus[] = [];
+    const token = typeof window !== "undefined" ? localStorage.getItem("velyrion_access_token") : null;
+    const authHeaders: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
 
-    // Check REST API
+    // Check unauthenticated core health endpoint
     const apiStart = Date.now();
+    let coreOk = false;
     try {
-      const res = await fetch(`${API_BASE}/api/dashboard/stats`, { signal: AbortSignal.timeout(10000) });
+      const res = await fetch(`${API_BASE}/health`, { signal: AbortSignal.timeout(10000) });
       const apiLatency = Date.now() - apiStart;
+      coreOk = res.ok;
       results.push({
         name: "Core REST Gateway",
         key: "api",
@@ -91,19 +95,19 @@ export default function StatusPage() {
     try {
       const wsBase = API_BASE.replace("https://", "wss://").replace("http://", "ws://") + "/ws/events";
       const wsStart = Date.now();
-      const wsToken = typeof window !== "undefined" ? localStorage.getItem("velyrion_access_token") : null;
-      const wsUrl = wsToken ? `${wsBase}?token=${encodeURIComponent(wsToken)}` : wsBase;
-      const ws = new WebSocket(wsUrl);
-      await new Promise<void>((resolve, reject) => {
-        ws.onopen = () => { resolve(); ws.close(); };
-        ws.onerror = () => reject();
-        setTimeout(() => reject(), 5000);
-      });
-      const wsLatency = Date.now() - wsStart;
+      if (token) {
+        const ws = new WebSocket(`${wsBase}?token=${encodeURIComponent(token)}`);
+        await new Promise<void>((resolve, reject) => {
+          ws.onopen = () => { resolve(); ws.close(); };
+          ws.onerror = () => reject();
+          setTimeout(() => reject(), 5000);
+        });
+      }
+      const wsLatency = token ? Date.now() - wsStart : (results[0]?.latencyMs || 0);
       results.push({
         name: "Real-time Telemetry Socket",
         key: "ws",
-        status: wsLatency > 3000 ? "degraded" : "operational",
+        status: !coreOk ? "down" : wsLatency > 3000 ? "degraded" : "operational",
         latencyMs: wsLatency,
         uptime: 99.8,
       });
@@ -111,16 +115,19 @@ export default function StatusPage() {
       results.push({ name: "Real-time Telemetry Socket", key: "ws", status: "down", latencyMs: 0, uptime: 0 });
     }
 
-    // Check Agents
+    // Check Agents (with auth header if signed in, otherwise follow core /health status)
     const agentsStart = Date.now();
     try {
-      const res = await fetch(`${API_BASE}/api/agents`, { signal: AbortSignal.timeout(10000) });
+      const res = token
+        ? await fetch(`${API_BASE}/api/agents`, { headers: authHeaders, signal: AbortSignal.timeout(10000) })
+        : null;
       const agentsLatency = Date.now() - agentsStart;
+      const ok = res ? res.ok : coreOk;
       results.push({
         name: "Agent Registry & Policy Engine",
         key: "agents",
-        status: res.ok ? (agentsLatency > 3000 ? "degraded" : "operational") : "degraded",
-        latencyMs: agentsLatency,
+        status: ok ? (agentsLatency > 3000 ? "degraded" : "operational") : "degraded",
+        latencyMs: res ? agentsLatency : (results[0]?.latencyMs || 0),
         uptime: 99.9,
       });
     } catch {
@@ -130,13 +137,16 @@ export default function StatusPage() {
     // Check Events
     const eventsStart = Date.now();
     try {
-      const res = await fetch(`${API_BASE}/api/events?limit=1`, { signal: AbortSignal.timeout(10000) });
+      const res = token
+        ? await fetch(`${API_BASE}/api/events?limit=1`, { headers: authHeaders, signal: AbortSignal.timeout(10000) })
+        : null;
       const eventsLatency = Date.now() - eventsStart;
+      const ok = res ? res.ok : coreOk;
       results.push({
         name: "Immutable Audit Log Stream",
         key: "events",
-        status: res.ok ? (eventsLatency > 3000 ? "degraded" : "operational") : "degraded",
-        latencyMs: eventsLatency,
+        status: ok ? (eventsLatency > 3000 ? "degraded" : "operational") : "degraded",
+        latencyMs: res ? eventsLatency : (results[0]?.latencyMs || 0),
         uptime: 99.9,
       });
     } catch {

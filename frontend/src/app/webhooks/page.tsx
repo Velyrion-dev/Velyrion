@@ -2,6 +2,7 @@
 import { useEffect, useState, useCallback } from "react";
 import { api } from "@/lib/api";
 import { usePermissions } from "@/lib/auth";
+import { Webhook as WebhookIcon, CheckCircle2, XCircle } from "lucide-react";
 
 interface Webhook {
   id: number; name: string; url: string; channel: string;
@@ -83,7 +84,7 @@ export default function WebhooksPage() {
         </div>
       ) : webhooks.length === 0 ? (
         <div className="card" style={{ padding: 60, textAlign: "center", color: "var(--text-muted)" }}>
-          <div style={{ fontSize: 48, marginBottom: 16 }}></div>
+          <WebhookIcon style={{ width: 44, height: 44, margin: "0 auto 14px", opacity: 0.5 }} />
           <h3>No webhooks configured</h3>
           <p>Add a Slack, PagerDuty, or custom webhook to receive real-time governance alerts</p>
         </div>
@@ -207,7 +208,11 @@ export default function WebhooksPage() {
                 display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 12,
               }}>
                 <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                  <span style={{ fontSize: 14 }}>{d.delivered ? "" : ""}</span>
+                  {d.delivered ? (
+                    <CheckCircle2 style={{ width: 14, height: 14, color: "var(--accent-green)", flexShrink: 0 }} />
+                  ) : (
+                    <XCircle style={{ width: 14, height: 14, color: "var(--accent-red)", flexShrink: 0 }} />
+                  )}
                   <span className={`badge badge-${d.severity.toLowerCase()}`} style={{ fontSize: 9 }}>{d.severity}</span>
                   <code style={{ fontSize: 10, padding: "1px 5px", borderRadius: 3, background: "var(--bg-secondary)", color: "var(--accent-cyan)" }}>{d.type}</code>
                   <span style={{ maxWidth: 400, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>

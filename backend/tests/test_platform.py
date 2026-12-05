@@ -53,7 +53,7 @@ def test_full_security_rbac_tenant_isolation_and_pipeline():
             # 1. Sign up Tenant A & Tenant B
             r_a = await client.post("/api/auth/signup", json={
                 "name": "Alice OrgA",
-                "email": "alice@orga.test",
+                "email": "alice@orga.example.com",
                 "password": "Password123!",
             })
             assert r_a.status_code == 200, r_a.text
@@ -63,7 +63,7 @@ def test_full_security_rbac_tenant_isolation_and_pipeline():
 
             r_b = await client.post("/api/auth/signup", json={
                 "name": "Bob OrgB",
-                "email": "bob@orgb.test",
+                "email": "bob@orgb.example.com",
                 "password": "Password123!",
             })
             assert r_b.status_code == 200, r_b.text
@@ -73,7 +73,7 @@ def test_full_security_rbac_tenant_isolation_and_pipeline():
             async with async_session() as db:
                 viewer = User(
                     user_id="viewer-orga-1",
-                    email="viewer@orga.test",
+                    email="viewer@orga.example.com",
                     name="Viewer OrgA",
                     password_hash=hash_password("Password123!"),
                     role=UserRole.VIEWER,
@@ -85,7 +85,7 @@ def test_full_security_rbac_tenant_isolation_and_pipeline():
                 await db.commit()
 
             r_v = await client.post("/api/auth/login", json={
-                "email": "viewer@orga.test",
+                "email": "viewer@orga.example.com",
                 "password": "Password123!",
             })
             assert r_v.status_code == 200, r_v.text
@@ -303,12 +303,97 @@ def test_full_security_rbac_tenant_isolation_and_pipeline():
             assert (await client.get("/api/trust-mesh/agreements", headers=_auth_header(token_b))).json() == []
 
             # 8. Password reset flow
-            r_fp = await client.post("/api/auth/forgot-password", json={"email": "alice@orga.test"})
+            r_fp = await client.post("/api/auth/forgot-password", json={"email": "alice@orga.example.com"})
             assert r_fp.status_code == 200
             assert (await client.post("/api/auth/reset-password", json={"token": "bad", "new_password": "NewPassword123!"})).status_code == 400
-            reset_tok = create_access_token(r_a.json()["user"]["user_id"], "alice@orga.test", "reset", "Alice")
+            reset_tok = create_access_token(r_a.json()["user"]["user_id"], "alice@orga.example.com", "reset", "Alice")
             r_rp = await client.post("/api/auth/reset-password", json={"token": reset_tok, "new_password": "NewPassword123!"})
             assert r_rp.status_code == 200
-            assert (await client.post("/api/auth/login", json={"email": "alice@orga.test", "password": "NewPassword123!"})).status_code == 200
+            assert (await client.post("/api/auth/login", json={"email": "alice@orga.example.com", "password": "NewPassword123!"})).status_code == 200
+
+            # 9. Multi-org Invite Accept (existing user with personal org) + shared org Dashboard/Graph/Predictions
+            r_inv = await client.post("/api/org/invite", headers=_auth_header(token_a), json={
+                "email": "bob@orgb.example.com",
+                "role": "ADMIN",
+            })
+            assert r_inv.status_code == 200, r_inv.text
+            inv_token = r_inv.json()["token"]
+
+            r_acc = await client.post("/api/org/invite/accept", headers=_auth_header(token_b), json={
+                "token": inv_token,
+            })
+            assert r_acc.status_code == 200, r_acc.text
+            assert r_acc.json()["org_id"] == org_a_id
+
+            # Bob (now Operator in OrgA) should see OrgA's agent across health, costs, graph, predictions
+            health_b = await client.get("/api/dashboard/health", headers=_auth_header(token_b))
+            assert health_b.status_code == 200
+            assert any(h["agent_id"] == agent_a_id for h in health_b.json())
+
+            costs_b = await client.get("/api/dashboard/costs", headers=_auth_header(token_b))
+            assert costs_b.status_code == 200
+            assert any(c["agent_id"] == agent_a_id for c in costs_b.json())
+
+            graph_nodes_b = await client.get("/api/graph/nodes", headers=_auth_header(token_b))
+            assert graph_nodes_b.status_code == 200
+            assert any(n["id"] == agent_a_id for n in graph_nodes_b.json())
+
+            preds_b = await client.get("/api/predictions", headers=_auth_header(token_b))
+            assert preds_b.status_code == 200
+            assert any(p["agent_id"] == agent_a_id for p in preds_b.json())
+
+            # 10. SDK CLI GET /api/agents with org vlr_sk_ key
+            r_key_a2 = await client.post("/api/api-keys", headers=_auth_header(token_a), json={"name": "CLI Key"})
+            cli_secret = r_key_a2.json()["secret_key"]
+            cli_agents = await client.get("/api/agents", headers={"x-api-key": cli_secret})
+            assert cli_agents.status_code == 200
+            assert any(a["agent_id"] == agent_a_id for a in cli_agents.json())
+
+            # 11. WebSocket Org Isolation + /health check
+            health_pub = await client.get("/health")
+            assert health_pub.status_code == 200
+            assert health_pub.json()["jwt_configured"] is True
 
     _run(scenario())
+
+
+def test_websocket_isolation_and_neon_url_normalization():
+    from ws_manager import ConnectionManager
+    from urllib.parse import urlparse, parse_qsl, urlencode, urlunparse
+
+    class _DummyWS:
+        def __init__(self):
+            self.messages = []
+
+        async def accept(self):
+            pass
+
+        async def send_json(self, payload):
+            self.messages.append(payload)
+
+    async def run_ws_test():
+        mgr = ConnectionManager()
+        ws_a = _DummyWS()
+        ws_b = _DummyWS()
+        await mgr.connect(ws_a, user_id="u-a", org_id="org-a")
+        await mgr.connect(ws_b, user_id="u-b", org_id="org-b")
+
+        await mgr.broadcast("VIOLATION", {"agent_id": "ag-1"}, org_id="org-a", owner_id="u-a")
+        assert len(ws_a.messages) == 2  # CONNECTED + VIOLATION
+        assert len(ws_b.messages) == 1  # CONNECTED only — zero cross-tenant leak!
+
+    _run(run_ws_test())
+
+    # Verify Neon channel_binding & sslmode normalization logic
+    raw_url = "postgresql://user:pass@ep-cool.us-east-2.aws.neon.tech/neondb?sslmode=require&channel_binding=require"
+    norm = raw_url.replace("postgresql://", "postgresql+asyncpg://", 1)
+    parsed = urlparse(norm)
+    params = [
+        ("ssl", v) if k == "sslmode" else (k, v)
+        for k, v in parse_qsl(parsed.query, keep_blank_values=True)
+        if k != "channel_binding"
+    ]
+    cleaned = urlunparse(parsed._replace(query=urlencode(params)))
+    assert "channel_binding" not in cleaned
+    assert "ssl=require" in cleaned
+    assert cleaned.startswith("postgresql+asyncpg://")

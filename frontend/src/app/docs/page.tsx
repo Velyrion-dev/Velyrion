@@ -158,7 +158,10 @@ export default function DocsPage() {
     setTryLoading(true);
     setTryResponse("");
     try {
-      const res = await fetch(`${API_BASE}${ep.path}?limit=3`);
+      const token = typeof window !== "undefined" ? localStorage.getItem("velyrion_access_token") : null;
+      const headers: Record<string, string> = {};
+      if (token) headers["Authorization"] = `Bearer ${token}`;
+      const res = await fetch(`${API_BASE}${ep.path}?limit=3`, { headers });
       const data = await res.json();
       setTryResponse(JSON.stringify(data, null, 2));
     } catch (err) {

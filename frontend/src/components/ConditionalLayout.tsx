@@ -6,7 +6,7 @@ import { useAuth } from "@/lib/auth";
 import { useState, useEffect } from "react";
 import { Menu, X } from "lucide-react";
 
-const PUBLIC_PATHS = ["/", "/login", "/signup", "/forgot-password", "/reset-password"];
+const PUBLIC_PATHS = ["/", "/login", "/signup", "/forgot-password", "/reset-password", "/accept-invite"];
 
 export default function ConditionalLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();

@@ -98,7 +98,7 @@ const SECTIONS: SpecSection[] = [
     id: "interop",
     title: "Interoperability",
     icon: Network,
-    content: "OAGS-compliant systems MUST expose standard REST APIs and WebSocket endpoints for seamless federation:\n\n• POST /api/agent/register — Register agent profile\n• POST /api/agent/event — Ingest action telemetry\n• GET /api/governance-score/{id} — Retrieve audited trust score\n• GET /api/violations — Query compliance violations\n• WS /ws/events — Real-time event and anomaly streaming",
+    content: "OAGS-compliant systems MUST expose standard REST APIs and WebSocket endpoints for seamless federation:\n\n• POST /api/agents — Register agent profile\n• POST /api/agent/event — Ingest action telemetry\n• GET /api/governance-score — Retrieve audited trust scores\n• GET /api/violations — Query compliance violations\n• WS /ws/events — Real-time event and anomaly streaming",
   },
 ];
 

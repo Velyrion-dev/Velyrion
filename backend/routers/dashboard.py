@@ -22,18 +22,14 @@ async def get_dashboard_stats(
     db: AsyncSession = Depends(get_db),
 ):
     agent_ids = await get_org_agent_ids(user, db)
-    org_id = await get_user_org_id(user, db)
 
-    # Agent counts (org-scoped)
-    if org_id:
+    if agent_ids:
         agents_result = await db.execute(
-            select(Agent).where(Agent.org_id == org_id)
+            select(Agent).where(Agent.agent_id.in_(agent_ids))
         )
+        agents = agents_result.scalars().all()
     else:
-        agents_result = await db.execute(
-            select(Agent).where(Agent.owner_id == user.user_id)
-        )
-    agents = agents_result.scalars().all()
+        agents = []
 
     total_agents = len(agents)
     active_agents = sum(1 for a in agents if a.status == AgentStatus.ACTIVE)
@@ -117,8 +113,11 @@ async def get_agent_health(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
+    agent_ids = await get_org_agent_ids(user, db)
+    if not agent_ids:
+        return []
     result = await db.execute(
-        select(Agent).where(Agent.owner_id == user.user_id).order_by(Agent.agent_name)
+        select(Agent).where(Agent.agent_id.in_(agent_ids)).order_by(Agent.agent_name)
     )
     agents = result.scalars().all()
     scores = []
@@ -147,8 +146,11 @@ async def get_agent_costs(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
+    agent_ids = await get_org_agent_ids(user, db)
+    if not agent_ids:
+        return []
     result = await db.execute(
-        select(Agent).where(Agent.owner_id == user.user_id).order_by(Agent.agent_name)
+        select(Agent).where(Agent.agent_id.in_(agent_ids)).order_by(Agent.agent_name)
     )
     agents = result.scalars().all()
 

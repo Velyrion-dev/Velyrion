@@ -18,7 +18,37 @@ from routers.user_scope import (
 
 router = APIRouter(prefix="/api/policies", tags=["policies"])
 
-POLICY_DIR = Path(__file__).parent.parent.parent / "policies"
+_CANDIDATE_DIRS = [
+    Path(__file__).parent.parent.parent / "policies",
+    Path(__file__).parent.parent / "policies",
+]
+POLICY_DIR = next((d for d in _CANDIDATE_DIRS if d.exists()), _CANDIDATE_DIRS[0])
+
+_BUILTIN_DEFAULT_POLICIES = [
+    {
+        "filename": "finance-agents.yaml",
+        "name": "Finance Agent Guardrails",
+        "version": "1.0",
+        "agents": ["*"],
+        "rules": [
+            {"name": "Block unauthorized tools", "condition": "tool_used NOT IN agent.allowed_tools", "action": "BLOCK", "severity": "HIGH", "message": "Agent attempted to use a tool outside its permission set"},
+            {"name": "Require approval for financial transactions", "condition": "task contains 'transaction' OR task contains 'wire transfer' OR task contains 'payment'", "action": "REQUIRE_APPROVAL", "severity": "MEDIUM", "message": "Financial transactions require human approval"},
+            {"name": "Token budget enforcement", "condition": "token_cost > max_token_budget", "action": "BLOCK", "severity": "MEDIUM", "message": "Agent exceeded its allocated token budget"},
+            {"name": "Kill switch — very low confidence", "condition": "confidence_score < 0.3", "action": "KILL", "severity": "CRITICAL", "message": "Agent confidence critically low — terminated for safety"},
+            {"name": "Rate limit — max 100 actions per hour", "condition": "actions_last_hour > 100", "action": "THROTTLE", "severity": "LOW", "message": "Agent action rate exceeds hourly limit"},
+        ],
+    },
+    {
+        "filename": "soc2-compliance.yaml",
+        "name": "SOC2 Type II Baseline",
+        "version": "1.0",
+        "agents": ["*"],
+        "rules": [
+            {"name": "Block sensitive data export", "condition": "task contains 'export' AND task contains 'ssn'", "action": "BLOCK", "severity": "CRITICAL", "message": "Bulk PII/SSN export blocked under SOC2 CC6.1"},
+            {"name": "Require HITL on destructive database operations", "condition": "task contains 'drop table' OR task contains 'truncate'", "action": "REQUIRE_APPROVAL", "severity": "CRITICAL", "message": "Destructive schema operation requires human approval"},
+        ],
+    },
+]
 
 
 def _validate_filename(filename: str) -> str:
@@ -92,6 +122,22 @@ async def ensure_org_default_policies(db: AsyncSession, org_id: str | None) -> l
                 pass
         if seeded:
             await db.commit()
+            return seeded
+
+    for tpl in _BUILTIN_DEFAULT_POLICIES:
+        row = GovernancePolicy(
+            org_id=org_id,
+            filename=tpl["filename"],
+            name=tpl["name"],
+            version=tpl["version"],
+            agents=tpl["agents"],
+            rules=tpl["rules"],
+            enabled=True,
+        )
+        db.add(row)
+        seeded.append(row)
+    if seeded:
+        await db.commit()
     return seeded
 
 

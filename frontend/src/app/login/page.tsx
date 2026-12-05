@@ -133,21 +133,23 @@ export default function LoginPage() {
             <Link href="/signup" className="auth-link">Create account</Link>
           </div>
 
-          <div className="auth-demo">
-            <div className="auth-demo-title">Demo Accounts</div>
-            <div className="auth-demo-row" onClick={() => { setEmail("admin@velyrion.com"); setPassword(""); }}>
-              <span className="auth-demo-badge admin">ADMIN</span>
-              <span>admin@velyrion.com</span>
+          {process.env.NEXT_PUBLIC_HIDE_DEMO !== "true" && (
+            <div className="auth-demo">
+              <div className="auth-demo-title">Demo Accounts (Local Dev Only)</div>
+              <div className="auth-demo-row" onClick={() => { setEmail("admin@velyrion.com"); setPassword(""); }}>
+                <span className="auth-demo-badge admin">ADMIN</span>
+                <span>admin@velyrion.com</span>
+              </div>
+              <div className="auth-demo-row" onClick={() => { setEmail("operator@velyrion.com"); setPassword(""); }}>
+                <span className="auth-demo-badge operator">OPERATOR</span>
+                <span>operator@velyrion.com</span>
+              </div>
+              <div className="auth-demo-row" onClick={() => { setEmail("viewer@velyrion.com"); setPassword(""); }}>
+                <span className="auth-demo-badge viewer">VIEWER</span>
+                <span>viewer@velyrion.com</span>
+              </div>
             </div>
-            <div className="auth-demo-row" onClick={() => { setEmail("operator@velyrion.com"); setPassword(""); }}>
-              <span className="auth-demo-badge operator">OPERATOR</span>
-              <span>operator@velyrion.com</span>
-            </div>
-            <div className="auth-demo-row" onClick={() => { setEmail("viewer@velyrion.com"); setPassword(""); }}>
-              <span className="auth-demo-badge viewer">VIEWER</span>
-              <span>viewer@velyrion.com</span>
-            </div>
-          </div>
+          )}
         </div>
       </div>
     </div>

@@ -88,7 +88,8 @@ export default function OrgPage() {
     setSuccess("");
     try {
       const res = await orgApi.inviteMember(inviteEmail.trim(), inviteRole);
-      setSuccess(`Invitation sent to ${inviteEmail}! Token: ${res.token}`);
+      const link = `${window.location.origin}/accept-invite?token=${res.token}`;
+      setSuccess(`Invitation sent to ${inviteEmail}! Share link: ${link}`);
       setInviteEmail("");
       loadData();
     } catch (e: any) {

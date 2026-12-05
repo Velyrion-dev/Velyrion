@@ -1,25 +1,45 @@
-"""Database configuration — async SQLAlchemy with SQLite (dev) or PostgreSQL (prod)."""
+"""Database configuration — async SQLAlchemy with SQLite (dev) or Neon/PostgreSQL (prod)."""
 
 import os
+from urllib.parse import urlparse, parse_qsl, urlencode, urlunparse
 from sqlalchemy import inspect, text
 from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker, AsyncSession
 from sqlalchemy.orm import DeclarativeBase
 
 DATABASE_URL = os.getenv("DATABASE_URL", "sqlite+aiosqlite:///./velyrion.db")
 
-# Neon, Supabase & Railway provide postgres:// or postgresql:// but SQLAlchemy needs postgresql+asyncpg://
+# Neon, Supabase & Railway provide postgres:// or postgresql://; SQLAlchemy async requires postgresql+asyncpg://
 if DATABASE_URL.startswith("postgres://"):
     DATABASE_URL = DATABASE_URL.replace("postgres://", "postgresql+asyncpg://", 1)
 elif DATABASE_URL.startswith("postgresql://") and not DATABASE_URL.startswith("postgresql+asyncpg://"):
     DATABASE_URL = DATABASE_URL.replace("postgresql://", "postgresql+asyncpg://", 1)
 
-# Neon connection strings include ?sslmode=require, which asyncpg rejects in favor of ?ssl=require
+# Normalize query params for asyncpg (strip channel_binding, convert sslmode -> ssl)
 if "postgresql+asyncpg://" in DATABASE_URL:
-    DATABASE_URL = DATABASE_URL.replace("sslmode=require", "ssl=require")
-    DATABASE_URL = DATABASE_URL.replace("sslmode=verify-ca", "ssl=verify-ca")
-    DATABASE_URL = DATABASE_URL.replace("sslmode=verify-full", "ssl=verify-full")
+    parsed = urlparse(DATABASE_URL)
+    params = []
+    for k, v in parse_qsl(parsed.query, keep_blank_values=True):
+        if k == "channel_binding":
+            continue
+        if k == "sslmode":
+            params.append(("ssl", v))
+        else:
+            params.append((k, v))
+    DATABASE_URL = urlunparse(parsed._replace(query=urlencode(params)))
 
-engine = create_async_engine(DATABASE_URL, echo=False)
+_engine_kwargs: dict = {
+    "echo": False,
+    "pool_pre_ping": True,
+}
+if "postgresql+asyncpg://" in DATABASE_URL:
+    # Neon serverless closes idle connections after ~5 minutes; recycle proactively at 4 minutes
+    _engine_kwargs.update({
+        "pool_recycle": 240,
+        "pool_size": 5,
+        "max_overflow": 10,
+    })
+
+engine = create_async_engine(DATABASE_URL, **_engine_kwargs)
 async_session = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
 
 

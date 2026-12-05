@@ -6,6 +6,7 @@ from sqlalchemy import select, func
 from database import get_db
 from models import Agent, AuditLog, Violation, RiskLevel, User
 from auth import get_current_user
+from routers.user_scope import get_user_agent_ids
 
 router = APIRouter(prefix="/api/graph", tags=["graph"])
 
@@ -15,7 +16,10 @@ async def get_graph_nodes(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    result = await db.execute(select(Agent).where(Agent.owner_id == user.user_id))
+    allowed_ids = await get_user_agent_ids(user, db)
+    if not allowed_ids:
+        return []
+    result = await db.execute(select(Agent).where(Agent.agent_id.in_(allowed_ids)))
     agents = result.scalars().all()
 
     nodes = []
@@ -50,7 +54,10 @@ async def get_graph_edges(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    result = await db.execute(select(Agent).where(Agent.owner_id == user.user_id))
+    allowed_ids = await get_user_agent_ids(user, db)
+    if not allowed_ids:
+        return []
+    result = await db.execute(select(Agent).where(Agent.agent_id.in_(allowed_ids)))
     agents = result.scalars().all()
     agent_ids = [a.agent_id for a in agents]
 
@@ -87,16 +94,16 @@ async def get_blast_radius(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
+    allowed_ids = await get_user_agent_ids(user, db)
     agent = await db.get(Agent, agent_id)
-    if not agent or agent.owner_id != user.user_id:
+    if not agent or agent.agent_id not in allowed_ids:
         raise HTTPException(404, "Agent not found")
 
     direct_tools = set(agent.allowed_tools or [])
     direct_data = set(agent.allowed_data_sources or [])
 
-    # Only show connected agents that belong to this user
     result = await db.execute(
-        select(Agent).where(Agent.owner_id == user.user_id).where(Agent.agent_id != agent_id)
+        select(Agent).where(Agent.agent_id.in_(allowed_ids), Agent.agent_id != agent_id)
     )
     all_agents = result.scalars().all()
 

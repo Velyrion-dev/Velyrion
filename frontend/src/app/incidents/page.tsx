@@ -3,6 +3,7 @@ import { useEffect, useState, useCallback } from "react";
 import { api, Incident } from "@/lib/api";
 import { useToast } from "@/components/ToastProvider";
 import { usePermissions } from "@/lib/auth";
+import { ShieldCheck } from "lucide-react";
 
 function formatTime(ts: string) {
   return new Date(ts).toLocaleString("en-US", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
@@ -49,7 +50,7 @@ export default function IncidentsPage() {
 
       {incidents.length === 0 && !loading && (
         <div className="card" style={{ textAlign: "center", padding: 48 }}>
-          <div style={{ fontSize: 48, marginBottom: 16 }}></div>
+          <ShieldCheck style={{ width: 44, height: 44, color: "var(--accent-green)", margin: "0 auto 14px" }} />
           <h3 style={{ color: "var(--accent-green)", marginBottom: 8 }}>No Incidents</h3>
           <p style={{ color: "var(--text-muted)" }}>No critical incidents to report. System operating normally.</p>
         </div>

@@ -221,6 +221,13 @@ async def ingest_event(
                 "Review incident and manually unlock agent",
             )
             await db.commit()
+            try:
+                await ws_manager.broadcast_agent_locked(
+                    agent.agent_id, agent.agent_name, violations[0].description,
+                    org_id=agent.org_id, owner_id=agent.owner_id,
+                )
+            except Exception:
+                pass
             raise HTTPException(
                 status_code=403,
                 detail=f"CRITICAL violation — agent locked. Incident: {incident.incident_id}"
@@ -333,13 +340,13 @@ async def ingest_event(
     await db.commit()
     await db.refresh(audit)
 
-    # 8. Broadcast to WebSocket clients
+    # 8. Broadcast to org-scoped WebSocket clients
     try:
-        await ws_manager.broadcast_event(audit)
+        await ws_manager.broadcast_event(audit, org_id=agent.org_id, owner_id=agent.owner_id)
         for v in violations:
-            await ws_manager.broadcast_violation(v)
+            await ws_manager.broadcast_violation(v, org_id=agent.org_id, owner_id=agent.owner_id)
         for a in anomalies:
-            await ws_manager.broadcast_anomaly(a)
+            await ws_manager.broadcast_anomaly(a, org_id=agent.org_id, owner_id=agent.owner_id)
     except Exception:
         pass
 
