@@ -403,8 +403,7 @@ AGENT_TASKS = {
 }
 
 
-async def seed():
-    import os
+async def seed(reset: bool = False):
     import env_config
     from database import init_db
     await init_db()
@@ -417,7 +416,16 @@ async def seed():
         print("UAT mode — schema verified, skipping destructive reset/demo seed.")
         return
 
-    # Development/local only: drop and recreate for fresh demo data
+    # Development/local only: avoid wiping & reseeding on every server boot if already populated
+    if not reset:
+        from sqlalchemy import select, func
+        async with async_session() as db:
+            user_count = (await db.execute(select(func.count()).select_from(User))).scalar() or 0
+            if user_count > 0:
+                print(f"Development DB already seeded ({user_count} users) — skipping reset.")
+                return
+
+    # Development reset requested or fresh empty database
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.drop_all)
         await conn.run_sync(Base.metadata.create_all)
@@ -738,4 +746,5 @@ async def seed():
 
 
 if __name__ == "__main__":
-    asyncio.run(seed())
+    import sys
+    asyncio.run(seed(reset="--reset" in sys.argv))

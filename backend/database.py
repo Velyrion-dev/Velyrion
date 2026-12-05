@@ -70,9 +70,22 @@ _COLUMN_MIGRATIONS = [
 ]
 
 
-def _apply_column_migrations(sync_conn) -> None:
-    """Idempotently add new nullable columns to existing SQLite/PostgreSQL tables."""
-    if sync_conn.dialect.name == "postgresql":
+def _sync_postgres_schema_and_migrations(sync_conn, metadata) -> None:
+    """Fast 1-query PostgreSQL table check + idempotent column migrations."""
+    rows = sync_conn.execute(
+        text(
+            "SELECT table_name, column_name "
+            "FROM information_schema.columns "
+            "WHERE table_schema = current_schema()"
+        )
+    ).fetchall()
+    table_cols: dict[str, set[str]] = {}
+    for tname, cname in rows:
+        table_cols.setdefault(tname, set()).add(cname)
+
+    expected_tables = set(metadata.tables.keys())
+    if not expected_tables.issubset(table_cols.keys()):
+        metadata.create_all(sync_conn)
         rows = sync_conn.execute(
             text(
                 "SELECT table_name, column_name "
@@ -80,16 +93,24 @@ def _apply_column_migrations(sync_conn) -> None:
                 "WHERE table_schema = current_schema()"
             )
         ).fetchall()
-        table_cols: dict[str, set[str]] = {}
+        table_cols = {}
         for tname, cname in rows:
             table_cols.setdefault(tname, set()).add(cname)
-        for table_name, col_name, col_type in _COLUMN_MIGRATIONS:
-            cols = table_cols.get(table_name)
-            if cols is not None and col_name not in cols:
-                sync_conn.execute(
-                    text(f"ALTER TABLE {table_name} ADD COLUMN IF NOT EXISTS {col_name} {col_type}")
-                )
-                cols.add(col_name)
+
+    for table_name, col_name, col_type in _COLUMN_MIGRATIONS:
+        cols = table_cols.get(table_name)
+        if cols is not None and col_name not in cols:
+            sync_conn.execute(
+                text(f"ALTER TABLE {table_name} ADD COLUMN IF NOT EXISTS {col_name} {col_type}")
+            )
+            cols.add(col_name)
+
+
+def _apply_column_migrations(sync_conn) -> None:
+    """Idempotently add new nullable columns to existing SQLite/PostgreSQL tables."""
+    if sync_conn.dialect.name == "postgresql":
+        from models import Base
+        _sync_postgres_schema_and_migrations(sync_conn, Base.metadata)
         return
 
     inspector = inspect(sync_conn)
@@ -108,5 +129,8 @@ def _apply_column_migrations(sync_conn) -> None:
 async def init_db():
     async with engine.begin() as conn:
         from models import Base  # noqa: F401
-        await conn.run_sync(Base.metadata.create_all)
-        await conn.run_sync(_apply_column_migrations)
+        if conn.dialect.name == "postgresql":
+            await conn.run_sync(_sync_postgres_schema_and_migrations, Base.metadata)
+        else:
+            await conn.run_sync(Base.metadata.create_all)
+            await conn.run_sync(_apply_column_migrations)
