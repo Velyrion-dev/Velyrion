@@ -564,6 +564,52 @@ export const platformAdmin = {
     fetchAPI<any[]>(`/api/admin/audit-log?limit=${limit}`),
 };
 
+// ── Auth Profile & API Keys ──
+
+export interface ApiKeyItem {
+  key_id: string;
+  name: string;
+  key_prefix: string;
+  active: boolean;
+  last_used_at: string | null;
+  created_at: string;
+}
+
+export interface ApiKeyCreated extends ApiKeyItem {
+  secret_key: string;
+}
+
+export const authProfileApi = {
+  updateProfile: (data: { name?: string; avatar_url?: string; preferences?: Record<string, unknown> }) =>
+    fetchAPI<any>("/api/auth/me", {
+      method: "PUT",
+      body: JSON.stringify(data),
+    }),
+  forgotPassword: (email: string) =>
+    fetchAPI<{ message: string }>("/api/auth/forgot-password", {
+      method: "POST",
+      body: JSON.stringify({ email }),
+    }),
+  resetPassword: (token: string, new_password: string) =>
+    fetchAPI<{ message: string }>("/api/auth/reset-password", {
+      method: "POST",
+      body: JSON.stringify({ token, new_password }),
+    }),
+};
+
+export const apiKeysApi = {
+  list: () => fetchAPI<ApiKeyItem[]>("/api/api-keys"),
+  create: (name: string) =>
+    fetchAPI<ApiKeyCreated>("/api/api-keys", {
+      method: "POST",
+      body: JSON.stringify({ name }),
+    }),
+  revoke: (keyId: string) =>
+    fetchAPI<{ message: string; key_id: string }>(`/api/api-keys/${keyId}`, {
+      method: "DELETE",
+    }),
+};
+
 // ── WebSocket URL ──
 const WS_BASE = API_BASE.replace("https://", "wss://").replace("http://", "ws://") + "/ws/events";
 export const WS_URL = WS_BASE;

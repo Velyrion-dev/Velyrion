@@ -18,7 +18,7 @@ interface Trait {
   value: number;
   baseline: number;
   deviation: number;
-  status: "normal" | "warning" | "anomaly";
+  status: string;
 }
 
 interface BehavioralProfileRecord {

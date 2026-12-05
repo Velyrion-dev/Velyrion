@@ -154,3 +154,47 @@ def require_org_role(*roles: OrgRole):
             )
         return user
     return _check
+
+
+def require_effective_role(*allowed_org_roles: OrgRole):
+    """
+    Dependency factory: enforce role based on active org membership role
+    (or platform User.role if user has no org membership).
+    Prevents VIEWER users from mutating resources while letting org SUPER_ADMIN/ADMIN/OPERATOR
+    manage their own organization's resources.
+    """
+    from auth import get_current_user
+    from models import UserRole
+
+    async def _check(
+        user: User = Depends(get_current_user),
+        db: AsyncSession = Depends(get_db),
+    ) -> User:
+        org_role = await get_user_org_role(user, db)
+        allowed = {r.value if hasattr(r, "value") else str(r) for r in allowed_org_roles}
+
+        if org_role is not None:
+            role_val = org_role.value if hasattr(org_role, "value") else str(org_role)
+            if role_val in allowed:
+                return user
+            raise HTTPException(
+                status_code=403,
+                detail=f"Insufficient organization permissions. Required: {', '.join(sorted(allowed))}",
+            )
+
+        # Fallback if user is not in any org: map UserRole -> OrgRole equivalents
+        user_role = user.role.value if hasattr(user.role, "value") else str(user.role)
+        if user_role == UserRole.ADMIN.value and (OrgRole.ADMIN.value in allowed or OrgRole.SUPER_ADMIN.value in allowed):
+            return user
+        if user_role in allowed:
+            return user
+        raise HTTPException(
+            status_code=403,
+            detail=f"Insufficient permissions. Required: {', '.join(sorted(allowed))}",
+        )
+
+    return _check
+
+
+require_operator_access = require_effective_role(OrgRole.SUPER_ADMIN, OrgRole.ADMIN, OrgRole.OPERATOR)
+require_admin_access = require_effective_role(OrgRole.SUPER_ADMIN, OrgRole.ADMIN)

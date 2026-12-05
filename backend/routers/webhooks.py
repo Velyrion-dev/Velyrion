@@ -1,4 +1,4 @@
-"""Webhook & Alerting Router — Slack, Email, and custom webhook integrations."""
+"""Webhook & Alerting Router — DB-persisted, org-scoped Slack, PagerDuty, and custom webhook integrations."""
 
 import asyncio
 import logging
@@ -9,10 +9,16 @@ import httpx
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
-from database import get_db
-from models import Alert, User, UserRole
+from database import get_db, async_session
+from models import Alert, User, WebhookEndpoint
 from pydantic import BaseModel
-from auth import get_current_user, require_role
+from auth import get_current_user
+from routers.user_scope import (
+    get_user_org_id,
+    get_user_agent_ids,
+    require_admin_access,
+    require_operator_access,
+)
 
 logger = logging.getLogger("velyrion.webhooks")
 
@@ -42,25 +48,19 @@ def _validate_webhook_url(url: str) -> None:
     if not parsed.hostname:
         raise HTTPException(400, "Invalid webhook URL")
 
-    # Resolve hostname and check against blocked networks
     try:
         resolved = socket.getaddrinfo(parsed.hostname, None)
         for _, _, _, _, addr in resolved:
             ip = ipaddress.ip_address(addr[0])
             for network in _BLOCKED_NETWORKS:
                 if ip in network:
-                    raise HTTPException(400, f"Webhook URL points to blocked private network")
+                    raise HTTPException(400, "Webhook URL points to blocked private network")
     except socket.gaierror:
         raise HTTPException(400, "Cannot resolve webhook URL hostname")
     except HTTPException:
         raise
     except Exception:
         raise HTTPException(400, "Invalid webhook URL")
-
-
-# ── In-memory webhook config (in production, store in DB) ────────────────
-
-_webhook_configs: list[dict] = []
 
 
 class WebhookConfig(BaseModel):
@@ -71,7 +71,7 @@ class WebhookConfig(BaseModel):
     severity_filter: list[str] = ["CRITICAL", "HIGH", "MEDIUM", "LOW"]
     enabled: bool = True
     headers: dict[str, str] = {}
-    slack_channel: str = ""  # For Slack: #ai-governance
+    slack_channel: str = ""
 
 
 class WebhookConfigResponse(BaseModel):
@@ -92,119 +92,142 @@ class WebhookTestResult(BaseModel):
     message: str
 
 
-class WebhookDeliveryLog(BaseModel):
-    webhook_name: str
-    event_type: str
-    status: str
-    response_code: int | None = None
-    timestamp: str
+def _to_response(wh: WebhookEndpoint) -> WebhookConfigResponse:
+    return WebhookConfigResponse(
+        id=wh.webhook_id,
+        name=wh.name,
+        url=wh.url,
+        channel=wh.channel,
+        events=list(wh.events or []),
+        severity_filter=list(wh.severity_filter or []),
+        enabled=wh.enabled,
+        deliveries=wh.deliveries,
+        failures=wh.failures,
+    )
 
 
-# ── Track delivery stats ────────────────────────────────────────────────
-
-_delivery_stats: dict[int, dict] = {}  # webhook_id -> {deliveries, failures}
+async def _get_org_webhook(webhook_id: int, user: User, db: AsyncSession) -> WebhookEndpoint:
+    org_id = await get_user_org_id(user, db)
+    wh = await db.get(WebhookEndpoint, webhook_id)
+    if not wh:
+        raise HTTPException(404, "Webhook not found")
+    if org_id and wh.org_id != org_id:
+        raise HTTPException(404, "Webhook not found")
+    if not org_id and wh.created_by != user.user_id:
+        raise HTTPException(404, "Webhook not found")
+    return wh
 
 
 # ── CRUD Endpoints ──────────────────────────────────────────────────────
 
 @router.get("", response_model=list[WebhookConfigResponse])
-async def list_webhooks(user: User = Depends(get_current_user)):
-    """List all configured webhooks."""
-    result = []
-    for i, wh in enumerate(_webhook_configs):
-        stats = _delivery_stats.get(i, {"deliveries": 0, "failures": 0})
-        result.append(WebhookConfigResponse(
-            id=i,
-            name=wh["name"],
-            url=wh["url"],
-            channel=wh["channel"],
-            events=wh["events"],
-            severity_filter=wh["severity_filter"],
-            enabled=wh["enabled"],
-            deliveries=stats["deliveries"],
-            failures=stats["failures"],
-        ))
-    return result
+async def list_webhooks(
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """List configured webhooks for the user's organization."""
+    org_id = await get_user_org_id(user, db)
+    if org_id:
+        stmt = select(WebhookEndpoint).where(WebhookEndpoint.org_id == org_id).order_by(WebhookEndpoint.created_at.desc())
+    else:
+        stmt = select(WebhookEndpoint).where(WebhookEndpoint.created_by == user.user_id).order_by(WebhookEndpoint.created_at.desc())
+    rows = (await db.execute(stmt)).scalars().all()
+    return [_to_response(wh) for wh in rows]
 
 
 @router.post("", status_code=201, response_model=WebhookConfigResponse)
-async def create_webhook(config: WebhookConfig, user: User = Depends(require_role(UserRole.ADMIN, UserRole.OPERATOR))):
-    """Register a new webhook endpoint."""
+async def create_webhook(
+    config: WebhookConfig,
+    user: User = Depends(require_admin_access),
+    db: AsyncSession = Depends(get_db),
+):
+    """Register a new persistent webhook endpoint (Admin only)."""
     _validate_webhook_url(config.url)
-    idx = len(_webhook_configs)
-    _webhook_configs.append(config.model_dump())
-    _delivery_stats[idx] = {"deliveries": 0, "failures": 0}
-
-    logger.info(f"Webhook registered: {config.name} → {config.url}")
-
-    return WebhookConfigResponse(
-        id=idx,
+    org_id = await get_user_org_id(user, db)
+    wh = WebhookEndpoint(
+        org_id=org_id,
+        created_by=user.user_id,
         name=config.name,
         url=config.url,
         channel=config.channel,
         events=config.events,
         severity_filter=config.severity_filter,
+        headers=config.headers,
         enabled=config.enabled,
-        deliveries=0,
-        failures=0,
     )
+    db.add(wh)
+    await db.commit()
+    await db.refresh(wh)
+    logger.info(f"Webhook registered: {config.name} -> {config.url} (org={org_id})")
+    return _to_response(wh)
 
 
 @router.put("/{webhook_id}", response_model=WebhookConfigResponse)
-async def update_webhook(webhook_id: int, config: WebhookConfig, user: User = Depends(require_role(UserRole.ADMIN, UserRole.OPERATOR))):
-    """Update a webhook configuration."""
+async def update_webhook(
+    webhook_id: int,
+    config: WebhookConfig,
+    user: User = Depends(require_admin_access),
+    db: AsyncSession = Depends(get_db),
+):
+    """Update a webhook configuration (Admin only)."""
     _validate_webhook_url(config.url)
-    if webhook_id < 0 or webhook_id >= len(_webhook_configs):
-        raise HTTPException(404, "Webhook not found")
-
-    _webhook_configs[webhook_id] = config.model_dump()
-    stats = _delivery_stats.get(webhook_id, {"deliveries": 0, "failures": 0})
-
-    return WebhookConfigResponse(
-        id=webhook_id, **config.model_dump(),
-        deliveries=stats["deliveries"], failures=stats["failures"],
-    )
+    wh = await _get_org_webhook(webhook_id, user, db)
+    wh.name = config.name
+    wh.url = config.url
+    wh.channel = config.channel
+    wh.events = config.events
+    wh.severity_filter = config.severity_filter
+    wh.headers = config.headers
+    wh.enabled = config.enabled
+    await db.commit()
+    await db.refresh(wh)
+    return _to_response(wh)
 
 
 @router.delete("/{webhook_id}")
-async def delete_webhook(webhook_id: int, user: User = Depends(get_current_user)):
-    """Delete a webhook."""
-    if webhook_id < 0 or webhook_id >= len(_webhook_configs):
-        raise HTTPException(404, "Webhook not found")
-
-    name = _webhook_configs[webhook_id]["name"]
-    _webhook_configs[webhook_id]["enabled"] = False
-    _webhook_configs[webhook_id]["name"] = f"[DELETED] {name}"
+async def delete_webhook(
+    webhook_id: int,
+    user: User = Depends(require_admin_access),
+    db: AsyncSession = Depends(get_db),
+):
+    """Delete a webhook (Admin only)."""
+    wh = await _get_org_webhook(webhook_id, user, db)
+    name = wh.name
+    await db.delete(wh)
+    await db.commit()
     return {"message": f"Webhook '{name}' deleted"}
 
 
 @router.post("/{webhook_id}/toggle")
-async def toggle_webhook(webhook_id: int, user: User = Depends(get_current_user)):
-    """Enable/disable a webhook."""
-    if webhook_id < 0 or webhook_id >= len(_webhook_configs):
-        raise HTTPException(404, "Webhook not found")
-
-    current = _webhook_configs[webhook_id]["enabled"]
-    _webhook_configs[webhook_id]["enabled"] = not current
-    status = "enabled" if not current else "disabled"
-    return {"message": f"Webhook {status}", "enabled": not current}
+async def toggle_webhook(
+    webhook_id: int,
+    user: User = Depends(require_admin_access),
+    db: AsyncSession = Depends(get_db),
+):
+    """Enable/disable a webhook (Admin only)."""
+    wh = await _get_org_webhook(webhook_id, user, db)
+    wh.enabled = not wh.enabled
+    await db.commit()
+    status = "enabled" if wh.enabled else "disabled"
+    return {"message": f"Webhook {status}", "enabled": wh.enabled}
 
 
 # ── Test a webhook ──────────────────────────────────────────────────────
 
 @router.post("/{webhook_id}/test", response_model=WebhookTestResult)
-async def test_webhook(webhook_id: int, user: User = Depends(get_current_user)):
+async def test_webhook(
+    webhook_id: int,
+    user: User = Depends(require_operator_access),
+    db: AsyncSession = Depends(get_db),
+):
     """Send a test payload to verify webhook connectivity."""
-    if webhook_id < 0 or webhook_id >= len(_webhook_configs):
-        raise HTTPException(404, "Webhook not found")
-
-    wh = _webhook_configs[webhook_id]
+    wh = await _get_org_webhook(webhook_id, user, db)
     test_payload = _build_payload(
-        channel=wh["channel"],
+        channel=wh.channel,
         event_type="TEST",
         agent_id="test-agent",
         agent_name="Test Agent",
-        description="🧪 VELYRION webhook test — if you see this, integration is working!",
+        description="VELYRION webhook connectivity verification — integration active.",
         severity="LOW",
         action_taken="TEST_DELIVERY",
     )
@@ -212,19 +235,28 @@ async def test_webhook(webhook_id: int, user: User = Depends(get_current_user)):
     try:
         async with httpx.AsyncClient(timeout=10) as client:
             r = await client.post(
-                wh["url"],
+                wh.url,
                 json=test_payload,
-                headers=wh.get("headers", {}),
+                headers=wh.headers or {},
             )
         success = 200 <= r.status_code < 300
+        if success:
+            wh.deliveries += 1
+        else:
+            wh.failures += 1
+        await db.commit()
         return WebhookTestResult(
             success=success,
             status_code=r.status_code,
             message="Test delivered successfully!" if success else f"Webhook returned {r.status_code}",
         )
     except httpx.TimeoutException:
+        wh.failures += 1
+        await db.commit()
         return WebhookTestResult(success=False, message="Webhook timed out (10s)")
     except Exception as e:
+        wh.failures += 1
+        await db.commit()
         return WebhookTestResult(success=False, message=f"Connection error: {str(e)}")
 
 
@@ -237,40 +269,53 @@ async def dispatch_webhooks(
     description: str,
     severity: str,
     action_taken: str,
+    org_id: str | None = None,
 ):
-    """
-    Fire webhooks for a governance event.
-    Called by the alert engine when alerts are created.
-    """
-    matching = []
-    for i, wh in enumerate(_webhook_configs):
-        if not wh.get("enabled", True):
-            continue
-        if event_type not in wh.get("events", []):
-            continue
-        if severity not in wh.get("severity_filter", []):
-            continue
-        matching.append((i, wh))
+    """Fire persisted webhooks matching org_id, event_type, and severity."""
+    async with async_session() as db:
+        stmt = select(WebhookEndpoint).where(WebhookEndpoint.enabled == True)
+        if org_id:
+            stmt = stmt.where(WebhookEndpoint.org_id == org_id)
+        candidates = (await db.execute(stmt)).scalars().all()
 
-    if not matching:
-        return
+        matching = []
+        for wh in candidates:
+            events_list = wh.events or []
+            sev_list = wh.severity_filter or []
+            if event_type in events_list and severity in sev_list:
+                matching.append(wh)
 
-    # Fire all webhooks concurrently
-    tasks = [
-        _send_webhook(i, wh, event_type, agent_id, agent_name, description, severity, action_taken)
-        for i, wh in matching
-    ]
-    await asyncio.gather(*tasks, return_exceptions=True)
+        if not matching:
+            return
+
+        results = await asyncio.gather(
+            *[
+                _send_webhook(wh, event_type, agent_id, agent_name, description, severity, action_taken)
+                for wh in matching
+            ],
+            return_exceptions=True,
+        )
+
+        for wh, ok in zip(matching, results):
+            if ok is True:
+                wh.deliveries += 1
+            else:
+                wh.failures += 1
+        await db.commit()
 
 
 async def _send_webhook(
-    idx: int, wh: dict,
-    event_type: str, agent_id: str, agent_name: str,
-    description: str, severity: str, action_taken: str,
-):
+    wh: WebhookEndpoint,
+    event_type: str,
+    agent_id: str,
+    agent_name: str,
+    description: str,
+    severity: str,
+    action_taken: str,
+) -> bool:
     """Send a single webhook delivery."""
     payload = _build_payload(
-        channel=wh["channel"],
+        channel=wh.channel,
         event_type=event_type,
         agent_id=agent_id,
         agent_name=agent_name,
@@ -282,26 +327,18 @@ async def _send_webhook(
     try:
         async with httpx.AsyncClient(timeout=10) as client:
             r = await client.post(
-                wh["url"],
+                wh.url,
                 json=payload,
-                headers=wh.get("headers", {}),
+                headers=wh.headers or {},
             )
-
-        if idx not in _delivery_stats:
-            _delivery_stats[idx] = {"deliveries": 0, "failures": 0}
-
         if 200 <= r.status_code < 300:
-            _delivery_stats[idx]["deliveries"] += 1
-            logger.info(f"Webhook '{wh['name']}' delivered: {event_type} [{severity}]")
-        else:
-            _delivery_stats[idx]["failures"] += 1
-            logger.warning(f"Webhook '{wh['name']}' failed: HTTP {r.status_code}")
-
+            logger.info(f"Webhook '{wh.name}' delivered: {event_type} [{severity}]")
+            return True
+        logger.warning(f"Webhook '{wh.name}' failed: HTTP {r.status_code}")
+        return False
     except Exception as e:
-        if idx not in _delivery_stats:
-            _delivery_stats[idx] = {"deliveries": 0, "failures": 0}
-        _delivery_stats[idx]["failures"] += 1
-        logger.error(f"Webhook '{wh['name']}' error: {e}")
+        logger.error(f"Webhook '{wh.name}' error: {e}")
+        return False
 
 
 def _build_payload(
@@ -322,15 +359,13 @@ def _build_payload(
         "timestamp": datetime.now(timezone.utc).isoformat(),
     }
 
-    # Slack format
     if channel == "slack":
-        emoji = {"CRITICAL": "🚨", "HIGH": "🔴", "MEDIUM": "🟡", "LOW": "🟢"}.get(severity, "ℹ️")
         return {
-            "text": f"{emoji} *VELYRION Alert* — {event_type}",
+            "text": f"[{severity}] *VELYRION Alert* — {event_type}",
             "blocks": [
                 {
                     "type": "header",
-                    "text": {"type": "plain_text", "text": f"{emoji} VELYRION: {event_type}", "emoji": True},
+                    "text": {"type": "plain_text", "text": f"[{severity}] VELYRION: {event_type}", "emoji": False},
                 },
                 {
                     "type": "section",
@@ -358,11 +393,10 @@ def _build_payload(
             ],
         }
 
-    # PagerDuty format
     if channel == "pagerduty":
         pd_severity = {"CRITICAL": "critical", "HIGH": "error", "MEDIUM": "warning", "LOW": "info"}.get(severity, "info")
         return {
-            "routing_key": "",  # Set in headers or URL
+            "routing_key": "",
             "event_action": "trigger",
             "payload": {
                 "summary": f"VELYRION: {event_type} — {agent_name} ({severity})",
@@ -372,7 +406,6 @@ def _build_payload(
             },
         }
 
-    # Generic / custom webhook
     return base
 
 
@@ -380,10 +413,17 @@ def _build_payload(
 
 @router.get("/deliveries")
 async def get_deliveries(limit: int = 50, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    """Get recent alert deliveries (used as webhook delivery log)."""
-    stmt = select(Alert).order_by(Alert.timestamp.desc()).limit(limit)
-    result = await db.execute(stmt)
-    alerts = result.scalars().all()
+    """Get recent alert deliveries scoped to the user's accessible agents."""
+    agent_ids = await get_user_agent_ids(user, db)
+    if not agent_ids:
+        return []
+    stmt = (
+        select(Alert)
+        .where(Alert.agent_id.in_(agent_ids))
+        .order_by(Alert.timestamp.desc())
+        .limit(limit)
+    )
+    alerts = (await db.execute(stmt)).scalars().all()
 
     return [
         {

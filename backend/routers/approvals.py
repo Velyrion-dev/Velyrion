@@ -8,7 +8,7 @@ from database import get_db
 from models import ApprovalRequest, ApprovalStatus, User
 from schemas import ApprovalRequestResponse, ApprovalDecision
 from auth import get_current_user
-from routers.user_scope import get_user_agent_ids
+from routers.user_scope import get_user_agent_ids, require_operator_access
 
 router = APIRouter(prefix="/api/approvals", tags=["approvals"])
 
@@ -42,7 +42,7 @@ async def list_approvals(
 async def approve_request(
     request_id: str,
     decision: ApprovalDecision = ApprovalDecision(),
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_operator_access),
     db: AsyncSession = Depends(get_db),
 ):
     agent_ids = await get_user_agent_ids(user, db)
@@ -62,7 +62,7 @@ async def approve_request(
 async def reject_request(
     request_id: str,
     decision: ApprovalDecision = ApprovalDecision(),
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_operator_access),
     db: AsyncSession = Depends(get_db),
 ):
     agent_ids = await get_user_agent_ids(user, db)

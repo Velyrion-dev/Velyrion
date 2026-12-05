@@ -6,17 +6,28 @@ from sqlalchemy import select, func, delete
 from database import get_db
 from models import Agent, AuditLog, Violation, Anomaly, Incident, RegulatoryAssessment, User
 from auth import get_current_user
+from routers.user_scope import get_user_org_id, get_user_agent_ids, require_operator_access
 
 router = APIRouter(prefix="/api/regulatory", tags=["regulatory"])
 
 
-async def assess_compliance(db: AsyncSession):
-    """Run compliance assessment against all regulations using real platform data."""
-    agent_count = (await db.execute(select(func.count()).select_from(Agent))).scalar() or 0
-    event_count = (await db.execute(select(func.count()).select_from(AuditLog))).scalar() or 0
-    violation_count = (await db.execute(select(func.count()).select_from(Violation))).scalar() or 0
-    anomaly_count = (await db.execute(select(func.count()).select_from(Anomaly))).scalar() or 0
-    incident_count = (await db.execute(select(func.count()).select_from(Incident))).scalar() or 0
+async def assess_compliance(db: AsyncSession, org_id: str | None = None, agent_ids: list[str] | None = None):
+    """Run compliance assessment against all regulations using org-scoped platform data."""
+    if agent_ids is not None:
+        if agent_ids:
+            agent_count = (await db.execute(select(func.count()).select_from(Agent).where(Agent.agent_id.in_(agent_ids)))).scalar() or 0
+            event_count = (await db.execute(select(func.count()).select_from(AuditLog).where(AuditLog.agent_id.in_(agent_ids)))).scalar() or 0
+            violation_count = (await db.execute(select(func.count()).select_from(Violation).where(Violation.agent_id.in_(agent_ids)))).scalar() or 0
+            anomaly_count = (await db.execute(select(func.count()).select_from(Anomaly).where(Anomaly.agent_id.in_(agent_ids)))).scalar() or 0
+            incident_count = (await db.execute(select(func.count()).select_from(Incident).where(Incident.agent_id.in_(agent_ids)))).scalar() or 0
+        else:
+            agent_count = event_count = violation_count = anomaly_count = incident_count = 0
+    else:
+        agent_count = (await db.execute(select(func.count()).select_from(Agent))).scalar() or 0
+        event_count = (await db.execute(select(func.count()).select_from(AuditLog))).scalar() or 0
+        violation_count = (await db.execute(select(func.count()).select_from(Violation))).scalar() or 0
+        anomaly_count = (await db.execute(select(func.count()).select_from(Anomaly))).scalar() or 0
+        incident_count = (await db.execute(select(func.count()).select_from(Incident))).scalar() or 0
 
     has_audit = event_count > 0
     has_agents = agent_count > 0
@@ -79,12 +90,16 @@ async def assess_compliance(db: AsyncSession):
         },
     ]
 
-    await db.execute(delete(RegulatoryAssessment))
+    if org_id:
+        await db.execute(delete(RegulatoryAssessment).where(RegulatoryAssessment.org_id == org_id))
+    else:
+        await db.execute(delete(RegulatoryAssessment).where(RegulatoryAssessment.org_id.is_(None)))
     results = []
     for reg in regulations:
         compliant = sum(1 for r in reg["requirements"] if r["status"] == "compliant")
         rate = round((compliant / len(reg["requirements"])) * 100)
         assessment = RegulatoryAssessment(
+            org_id=org_id,
             regulation_id=reg["regulation_id"], regulation_name=reg["regulation_name"],
             compliance_rate=rate, requirements=reg["requirements"],
         )
@@ -97,10 +112,16 @@ async def assess_compliance(db: AsyncSession):
 
 @router.get("")
 async def list_assessments(user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    result = await db.execute(select(RegulatoryAssessment))
+    org_id = await get_user_org_id(user, db)
+    agent_ids = await get_user_agent_ids(user, db)
+    if org_id:
+        stmt = select(RegulatoryAssessment).where(RegulatoryAssessment.org_id == org_id)
+    else:
+        stmt = select(RegulatoryAssessment).where(RegulatoryAssessment.org_id.is_(None))
+    result = await db.execute(stmt)
     assessments = result.scalars().all()
     if not assessments:
-        assessments = await assess_compliance(db)
+        assessments = await assess_compliance(db, org_id=org_id, agent_ids=agent_ids)
     return [
         {
             "assessment_id": a.assessment_id, "regulation_id": a.regulation_id,
@@ -112,16 +133,22 @@ async def list_assessments(user: User = Depends(get_current_user), db: AsyncSess
 
 
 @router.post("/reassess")
-async def reassess(user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    results = await assess_compliance(db)
+async def reassess(user: User = Depends(require_operator_access), db: AsyncSession = Depends(get_db)):
+    org_id = await get_user_org_id(user, db)
+    agent_ids = await get_user_agent_ids(user, db)
+    results = await assess_compliance(db, org_id=org_id, agent_ids=agent_ids)
     return {"assessed": len(results)}
 
 
 @router.get("/export/{regulation_id}")
 async def export_report(regulation_id: str, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    result = await db.execute(
-        select(RegulatoryAssessment).where(RegulatoryAssessment.regulation_id == regulation_id)
-    )
+    org_id = await get_user_org_id(user, db)
+    stmt = select(RegulatoryAssessment).where(RegulatoryAssessment.regulation_id == regulation_id)
+    if org_id:
+        stmt = stmt.where(RegulatoryAssessment.org_id == org_id)
+    else:
+        stmt = stmt.where(RegulatoryAssessment.org_id.is_(None))
+    result = await db.execute(stmt)
     assessment = result.scalars().first()
     if not assessment:
         return {"error": "Assessment not found. Run /api/regulatory first."}

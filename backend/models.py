@@ -87,6 +87,7 @@ class User(Base):
     google_id: Mapped[str] = mapped_column(String(255), nullable=True, unique=True)
     email_verified: Mapped[bool] = mapped_column(Boolean, default=False)
     active_org_id: Mapped[str] = mapped_column(String(64), nullable=True)  # current active org for multi-org
+    preferences: Mapped[dict] = mapped_column(JSON, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
     last_login: Mapped[datetime] = mapped_column(DateTime, nullable=True)
 
@@ -357,6 +358,7 @@ class ThreatPattern(Base):
     __tablename__ = "threat_patterns"
 
     pattern_id: Mapped[str] = mapped_column(String(64), primary_key=True, default=_uuid)
+    org_id: Mapped[str] = mapped_column(String(64), nullable=True, index=True)
     pattern_type: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
     severity: Mapped[str] = mapped_column(SAEnum(RiskLevel), nullable=False)
     description: Mapped[str] = mapped_column(Text, nullable=False)
@@ -386,6 +388,7 @@ class RegulatoryAssessment(Base):
     __tablename__ = "regulatory_assessments"
 
     assessment_id: Mapped[str] = mapped_column(String(64), primary_key=True, default=_uuid)
+    org_id: Mapped[str] = mapped_column(String(64), nullable=True, index=True)
     regulation_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     regulation_name: Mapped[str] = mapped_column(String(128), nullable=False)
     compliance_rate: Mapped[int] = mapped_column(Integer, default=0)
@@ -415,6 +418,7 @@ class TrustAgreement(Base):
     __tablename__ = "trust_agreements"
 
     agreement_id: Mapped[str] = mapped_column(String(64), primary_key=True, default=_uuid)
+    org_id: Mapped[str] = mapped_column(String(64), nullable=True, index=True)
     org_a: Mapped[str] = mapped_column(String(128), nullable=False)
     org_b: Mapped[str] = mapped_column(String(128), nullable=False)
     status: Mapped[str] = mapped_column(String(32), default="pending")
@@ -428,6 +432,7 @@ class CrossOrgEvent(Base):
     __tablename__ = "cross_org_events"
 
     event_id: Mapped[str] = mapped_column(String(64), primary_key=True, default=_uuid)
+    org_id: Mapped[str] = mapped_column(String(64), nullable=True, index=True)
     timestamp: Mapped[datetime] = mapped_column(DateTime, default=_now)
     from_org: Mapped[str] = mapped_column(String(128), nullable=False)
     from_agent: Mapped[str] = mapped_column(String(128), nullable=False)
@@ -458,6 +463,8 @@ class SimulationRun(Base):
     __tablename__ = "simulation_runs"
 
     run_id: Mapped[str] = mapped_column(String(64), primary_key=True, default=_uuid)
+    org_id: Mapped[str] = mapped_column(String(64), nullable=True, index=True)
+    user_id: Mapped[str] = mapped_column(String(64), nullable=True, index=True)
     scenario_id: Mapped[str] = mapped_column(String(64), nullable=False)
     agent_id: Mapped[str] = mapped_column(String(64), nullable=True)
     score: Mapped[int] = mapped_column(Integer, default=0)
@@ -505,7 +512,61 @@ class InterAgentPolicy(Base):
     __tablename__ = "inter_agent_policies"
 
     policy_id: Mapped[str] = mapped_column(String(64), primary_key=True, default=_uuid)
+    org_id: Mapped[str] = mapped_column(String(64), nullable=True, index=True)
     name: Mapped[str] = mapped_column(String(128), nullable=False)
     rule: Mapped[str] = mapped_column(Text, nullable=False)
     enforcement: Mapped[str] = mapped_column(String(32), default="enforced")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
+
+
+# ── 13. API Keys, Persistent Webhooks & Policies ──────────────────────────────
+
+class ApiKey(Base):
+    """Per-organization API keys (`vlr_sk_...`) stored as SHA-256 hashes."""
+    __tablename__ = "api_keys"
+
+    key_id: Mapped[str] = mapped_column(String(64), primary_key=True, default=_uuid)
+    org_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    created_by: Mapped[str] = mapped_column(String(64), nullable=False)
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
+    key_prefix: Mapped[str] = mapped_column(String(24), nullable=False)
+    key_hash: Mapped[str] = mapped_column(String(128), unique=True, nullable=False, index=True)
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    last_used_at: Mapped[datetime] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
+
+
+class WebhookEndpoint(Base):
+    """Persistent webhook endpoint configurations scoped by organization."""
+    __tablename__ = "webhook_endpoints"
+
+    webhook_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    org_id: Mapped[str] = mapped_column(String(64), nullable=True, index=True)
+    created_by: Mapped[str] = mapped_column(String(64), nullable=True)
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
+    url: Mapped[str] = mapped_column(Text, nullable=False)
+    channel: Mapped[str] = mapped_column(String(32), default="custom")
+    events: Mapped[dict] = mapped_column(JSON, default=list)
+    severity_filter: Mapped[dict] = mapped_column(JSON, default=list)
+    headers: Mapped[dict] = mapped_column(JSON, default=dict)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    deliveries: Mapped[int] = mapped_column(Integer, default=0)
+    failures: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
+
+
+class GovernancePolicy(Base):
+    """Persistent governance policy rules scoped by organization."""
+    __tablename__ = "governance_policies"
+
+    policy_id: Mapped[str] = mapped_column(String(64), primary_key=True, default=_uuid)
+    org_id: Mapped[str] = mapped_column(String(64), nullable=True, index=True)
+    created_by: Mapped[str] = mapped_column(String(64), nullable=True)
+    filename: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
+    version: Mapped[str] = mapped_column(String(32), default="1.0")
+    agents: Mapped[dict] = mapped_column(JSON, default=list)
+    rules: Mapped[dict] = mapped_column(JSON, default=list)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=_now, onupdate=_now)

@@ -87,13 +87,13 @@ export default function ThreatIntelPage() {
               description: v.description,
               occurrences: 0,
               affectedAgents: [],
-              firstSeen: v.created_at,
-              lastSeen: v.created_at,
+              firstSeen: v.timestamp,
+              lastSeen: v.timestamp,
               mitigation: getMitigation(v.violation_type),
             };
           }
           pMap[k].occurrences++;
-          const ag = v.agent_name || v.agent_id;
+          const ag = v.agent_id;
           if (!pMap[k].affectedAgents.includes(ag)) pMap[k].affectedAgents.push(ag);
         });
         setPatterns(Object.values(pMap));
@@ -113,9 +113,9 @@ export default function ThreatIntelPage() {
         const vList = await api.getViolations(20).catch(() => []);
         setFeed(
           vList.map(v => ({
-            timestamp: v.created_at,
+            timestamp: v.timestamp,
             type: v.violation_type,
-            agent: v.agent_name || v.agent_id,
+            agent: v.agent_id,
             severity: v.severity,
             detail: v.description,
           }))

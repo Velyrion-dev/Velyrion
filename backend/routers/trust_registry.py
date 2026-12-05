@@ -6,7 +6,7 @@ from sqlalchemy import select, delete
 from database import get_db
 from models import Agent, TrustRegistryEntry, User
 from auth import get_current_user
-from routers.user_scope import get_user_agent_ids
+from routers.user_scope import get_user_agent_ids, require_operator_access
 
 router = APIRouter(prefix="/api/trust-registry", tags=["trust-registry"])
 
@@ -22,9 +22,15 @@ def compute_trust(agent: Agent) -> dict:
     return {"trust_score": score, "tier": tier, "verified": score >= 70}
 
 
-async def build_registry(db: AsyncSession):
-    agents = (await db.execute(select(Agent))).scalars().all()
-    await db.execute(delete(TrustRegistryEntry))
+async def build_registry(db: AsyncSession, target_agent_ids: list[str] | None = None):
+    if target_agent_ids is not None:
+        if not target_agent_ids:
+            return []
+        agents = (await db.execute(select(Agent).where(Agent.agent_id.in_(target_agent_ids)))).scalars().all()
+        await db.execute(delete(TrustRegistryEntry).where(TrustRegistryEntry.agent_id.in_(target_agent_ids)))
+    else:
+        agents = (await db.execute(select(Agent))).scalars().all()
+        await db.execute(delete(TrustRegistryEntry))
 
     TAG_POOL = ["NLP", "Vision", "Data Pipeline", "Customer Service", "Security", "DevOps", "Analytics", "Automation", "Research", "Finance"]
     entries = []
@@ -55,8 +61,7 @@ async def list_registry(tier: str | None = None, user: User = Depends(get_curren
     result = await db.execute(stmt)
     entries = result.scalars().all()
     if not entries:
-        entries = await build_registry(db)
-        entries = [e for e in entries if e.agent_id in agent_ids]
+        entries = await build_registry(db, agent_ids)
     return [
         {
             "entry_id": e.entry_id, "agent_id": e.agent_id, "trust_score": e.trust_score,
@@ -68,6 +73,7 @@ async def list_registry(tier: str | None = None, user: User = Depends(get_curren
 
 
 @router.post("/rebuild")
-async def rebuild(user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    entries = await build_registry(db)
+async def rebuild(user: User = Depends(require_operator_access), db: AsyncSession = Depends(get_db)):
+    agent_ids = await get_user_agent_ids(user, db)
+    entries = await build_registry(db, agent_ids)
     return {"rebuilt": len(entries)}

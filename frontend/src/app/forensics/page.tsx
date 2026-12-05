@@ -43,7 +43,7 @@ export default function ForensicsPage() {
     const evts = allEvents || events;
 
     // Find events from the same agent around the violation time
-    const violationTime = new Date(v.created_at).getTime();
+    const violationTime = new Date(v.timestamp).getTime();
     const windowMs = 10 * 60 * 1000; // 10 minutes before
 
     const related = evts
@@ -141,8 +141,8 @@ export default function ForensicsPage() {
                     <span className="fr-incident-type">{v.violation_type}</span>
                     <span className="mc-feed-risk" style={{ fontSize: 9 }}>{v.severity}</span>
                   </div>
-                  <div className="fr-incident-agent">{v.agent_name || v.agent_id}</div>
-                  <div className="fr-incident-time">{formatDate(v.created_at)}</div>
+                  <div className="fr-incident-agent">{getAgent(v.agent_id)?.agent_name || v.agent_id}</div>
+                  <div className="fr-incident-time">{formatDate(v.timestamp)}</div>
                 </button>
               ))
             )}
@@ -163,9 +163,9 @@ export default function ForensicsPage() {
                 <h2 className="fr-summary-title">{selectedViolation.violation_type}</h2>
                 <p className="fr-summary-desc">{selectedViolation.description}</p>
                 <div className="fr-summary-meta">
-                  <span>{selectedViolation.agent_name || selectedViolation.agent_id}</span>
+                  <span>{agent?.agent_name || selectedViolation.agent_id}</span>
                   <span>•</span>
-                  <span>{formatDate(selectedViolation.created_at)}</span>
+                  <span>{formatDate(selectedViolation.timestamp)}</span>
                   {agent && <><span>•</span><span>{agent.department}</span></>}
                 </div>
               </div>

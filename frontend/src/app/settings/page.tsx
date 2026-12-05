@@ -1,8 +1,8 @@
 "use client";
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
-import { useAuth, usePermissions, getAccessToken } from "@/lib/auth";
-import { orgApi, OrgMember } from "@/lib/api";
+import { useAuth, usePermissions } from "@/lib/auth";
+import { orgApi, OrgMember, apiKeysApi, ApiKeyItem, authProfileApi } from "@/lib/api";
 import { useToast } from "@/components/ToastProvider";
 import {
   Settings,
@@ -15,9 +15,10 @@ import {
   Check,
   Building2,
   ExternalLink,
-  AlertTriangle,
   User,
   Save,
+  Plus,
+  Trash2,
 } from "lucide-react";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || "https://velyrion.onrender.com";
@@ -29,40 +30,80 @@ interface NotifSetting {
   enabled: boolean;
 }
 
+const DEFAULT_NOTIFICATIONS: NotifSetting[] = [
+  { id: "violations", label: "Policy Violation Alerts", description: "Immediate notification when agents trigger boundary violations", enabled: true },
+  { id: "budget", label: "Token Budget Thresholds", description: "Warning alerts when agents reach 80% and 95% of allocated compute budget", enabled: true },
+  { id: "anomaly", label: "Behavioral Drift Detection", description: "Alerts when an agent deviates from its statistical behavioral baseline", enabled: true },
+  { id: "kill", label: "Emergency Termination Events", description: "Broadcast alert whenever an automated or manual kill switch is executed", enabled: true },
+  { id: "health", label: "Health Degradation Alerts", description: "Notification if an agent health score drops below threshold", enabled: false },
+  { id: "reports", label: "Compliance & Audit Digests", description: "Periodic summary reports for SOC2 and regulatory compliance", enabled: false },
+];
+
 export default function SettingsPage() {
   const { user, refreshUser } = useAuth();
-  const { role, isAdmin, isOperator, isViewer } = usePermissions();
+  const { role, isViewer } = usePermissions();
   const { toast } = useToast();
 
   const [activeTab, setActiveTab] = useState<"general" | "api" | "notifications" | "team">("general");
-  const [apiKeyVisible, setApiKeyVisible] = useState(false);
-  const [copied, setCopied] = useState(false);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
-  // Profile Form
+  // Profile & Preferences Form
   const [name, setName] = useState(user?.name || "");
   const [theme, setTheme] = useState("dark");
   const [timezone, setTimezone] = useState("UTC");
+  const [notifications, setNotifications] = useState<NotifSetting[]>(DEFAULT_NOTIFICATIONS);
 
-  // Real Team Members from Organization
+  // Per-Org API Keys
+  const [apiKeys, setApiKeys] = useState<ApiKeyItem[]>([]);
+  const [loadingKeys, setLoadingKeys] = useState(false);
+  const [newKeyName, setNewKeyName] = useState("");
+  const [creatingKey, setCreatingKey] = useState(false);
+  const [revealedSecret, setRevealedSecret] = useState<string | null>(null);
+
+  // Team Members from Organization
   const [members, setMembers] = useState<OrgMember[]>([]);
   const [loadingMembers, setLoadingMembers] = useState(false);
 
-  // Notifications
-  const [notifications, setNotifications] = useState<NotifSetting[]>([
-    { id: "violations", label: "Policy Violation Alerts", description: "Immediate notification when agents trigger boundary violations", enabled: true },
-    { id: "budget", label: "Token Budget Thresholds", description: "Warning alerts when agents reach 80% and 95% of allocated compute budget", enabled: true },
-    { id: "anomaly", label: "Behavioral Drift Detection", description: "Alerts when an agent deviates from its statistical behavioral baseline", enabled: true },
-    { id: "kill", label: "Emergency Termination Events", description: "Broadcast alert whenever an automated or manual kill switch is executed", enabled: true },
-    { id: "health", label: "Health Degradation Alerts", description: "Notification if an agent health score drops below threshold", enabled: false },
-    { id: "reports", label: "Compliance & Audit Digests", description: "Periodic summary reports for SOC2 and regulatory compliance", enabled: false },
-  ]);
-
+  // Hydrate profile & persisted user.preferences
   useEffect(() => {
     if (user?.name) setName(user.name);
+    const prefs = (user?.preferences || {}) as Record<string, unknown>;
+    if (typeof prefs.theme === "string") setTheme(prefs.theme);
+    else if (typeof window !== "undefined") {
+      setTheme(localStorage.getItem("velyrion_theme") || "dark");
+    }
+    if (typeof prefs.timezone === "string") setTimezone(prefs.timezone);
+    else if (typeof window !== "undefined") {
+      setTimezone(localStorage.getItem("velyrion_timezone") || "UTC");
+    }
+    if (prefs.notifications && typeof prefs.notifications === "object") {
+      const savedMap = prefs.notifications as Record<string, boolean>;
+      setNotifications(
+        DEFAULT_NOTIFICATIONS.map((n) =>
+          typeof savedMap[n.id] === "boolean" ? { ...n, enabled: savedMap[n.id] } : n
+        )
+      );
+    }
   }, [user]);
 
+  const loadApiKeys = useCallback(async () => {
+    if (isViewer) return;
+    setLoadingKeys(true);
+    try {
+      const list = await apiKeysApi.list();
+      setApiKeys(list);
+    } catch {
+      setApiKeys([]);
+    } finally {
+      setLoadingKeys(false);
+    }
+  }, [isViewer]);
+
   useEffect(() => {
+    if (activeTab === "api" && !isViewer) {
+      loadApiKeys();
+    }
     if (activeTab === "team") {
       setLoadingMembers(true);
       orgApi
@@ -71,17 +112,40 @@ export default function SettingsPage() {
         .catch(() => setMembers([]))
         .finally(() => setLoadingMembers(false));
     }
-  }, [activeTab]);
+  }, [activeTab, isViewer, loadApiKeys]);
 
-  const token = getAccessToken() || "";
-  const maskedToken = token ? `${token.slice(0, 10)}••••••••••••••••••••••••${token.slice(-6)}` : "No active session token";
+  const handleCreateKey = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newKeyName.trim() || creatingKey) return;
+    setCreatingKey(true);
+    try {
+      const created = await apiKeysApi.create(newKeyName.trim());
+      setRevealedSecret(created.secret_key);
+      setNewKeyName("");
+      toast("API key generated. Copy it now — it won't be shown again.", "success");
+      await loadApiKeys();
+    } catch (err: unknown) {
+      toast(err instanceof Error ? err.message : "Failed to create API key", "error");
+    } finally {
+      setCreatingKey(false);
+    }
+  };
 
-  const copyToken = () => {
-    if (!token) return;
-    navigator.clipboard.writeText(token);
-    setCopied(true);
-    toast("Access token copied to clipboard", "success");
-    setTimeout(() => setCopied(false), 2000);
+  const handleRevokeKey = async (keyId: string, keyName: string) => {
+    try {
+      await apiKeysApi.revoke(keyId);
+      toast(`Revoked key '${keyName}'`, "success");
+      await loadApiKeys();
+    } catch (err: unknown) {
+      toast(err instanceof Error ? err.message : "Failed to revoke key", "error");
+    }
+  };
+
+  const copyValue = (val: string, id: string) => {
+    navigator.clipboard.writeText(val);
+    setCopiedId(id);
+    toast("Copied to clipboard", "success");
+    setTimeout(() => setCopiedId(null), 2000);
   };
 
   const toggleNotif = (id: string) => {
@@ -93,14 +157,31 @@ export default function SettingsPage() {
   const savePreferences = async () => {
     setSaving(true);
     try {
+      const notifMap: Record<string, boolean> = {};
+      notifications.forEach((n) => { notifMap[n.id] = n.enabled; });
+
+      await authProfileApi.updateProfile({
+        name: name.trim() || undefined,
+        preferences: {
+          theme,
+          timezone,
+          notifications: notifMap,
+        },
+      });
+
       if (typeof window !== "undefined") {
         localStorage.setItem("velyrion_theme", theme);
         localStorage.setItem("velyrion_timezone", timezone);
-        document.documentElement.setAttribute("data-theme", theme);
+        const appliedTheme = theme === "system"
+          ? (window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark")
+          : theme;
+        document.documentElement.setAttribute("data-theme", appliedTheme);
       }
-      toast("Preferences saved successfully", "success");
-    } catch {
-      toast("Failed to save preferences", "error");
+
+      await refreshUser();
+      toast("Profile and preferences saved to account", "success");
+    } catch (err: unknown) {
+      toast(err instanceof Error ? err.message : "Failed to save preferences", "error");
     } finally {
       setSaving(false);
     }
@@ -129,7 +210,7 @@ export default function SettingsPage() {
               <button
                 key={t.id}
                 className={`set-tab ${activeTab === t.id ? "active" : ""}`}
-                onClick={() => setActiveTab(t.id as any)}
+                onClick={() => setActiveTab(t.id as "general" | "api" | "notifications" | "team")}
                 style={{ display: "flex", alignItems: "center", gap: 10 }}
               >
                 <Icon style={{ width: 15, height: 15 }} />
@@ -144,7 +225,7 @@ export default function SettingsPage() {
           {/* ── 1. General & Profile ── */}
           {activeTab === "general" && (
             <div className="set-section">
-              <h2 className="set-section-title">Identity & Workstation Profile</h2>
+              <h2 className="set-section-title">Identity &amp; Workstation Profile</h2>
 
               <div
                 style={{
@@ -239,7 +320,7 @@ export default function SettingsPage() {
                 <label className="set-label">Registered Email</label>
                 <input className="set-input" type="text" value={user?.email || ""} disabled />
                 <span style={{ fontSize: 11, color: "var(--text-muted)", marginTop: 4, display: "block" }}>
-                  Managed via OAuth / organization identity provider
+                  Managed via organization identity provider
                 </span>
               </div>
 
@@ -295,10 +376,9 @@ export default function SettingsPage() {
           {/* ── 2. API Keys & Credentials (RBAC PROTECTED) ── */}
           {activeTab === "api" && (
             <div className="set-section">
-              <h2 className="set-section-title">API Keys & Programmatic Credentials</h2>
+              <h2 className="set-section-title">Organization API Keys (`vlr_sk_...`)</h2>
 
               {isViewer ? (
-                /* STRICT RBAC LOCK FOR VIEWERS */
                 <div
                   style={{
                     padding: "28px",
@@ -336,54 +416,99 @@ export default function SettingsPage() {
                       lineHeight: 1.5,
                     }}
                   >
-                    You are signed in with the <strong>Viewer</strong> role. Production secret keys, webhook signing secrets, and agent deployment tokens are only accessible to Organization Administrators and Operators.
+                    You are signed in with the <strong>Viewer</strong> role. Organization API keys and agent deployment secrets are only accessible to Administrators and Operators.
                   </p>
                   <div style={{ fontSize: 11, color: "var(--text-muted)" }}>
                     Contact your organization administrator to request elevated permissions.
                   </div>
                 </div>
               ) : (
-                /* ADMIN & OPERATOR VIEW */
                 <>
                   <p className="set-desc">
-                    Use scoped Bearer tokens or organization API keys to authenticate AI agents and SDK clients.
+                    Create scoped <code>vlr_sk_</code> keys for your organization&apos;s agents and SDK clients. Keys are hashed with SHA-256 and never stored in plaintext.
                   </p>
 
-                  <div className="set-api-card">
-                    <div className="set-api-header">
-                      <div>
-                        <div className="set-api-name">Active Session Credential</div>
-                        <div className="set-api-created">
-                          JWT Bearer Token · Scoped to user: {user?.email}
-                        </div>
-                      </div>
-                      <span
-                        className="st-service-badge"
-                        style={{ background: "rgba(16,185,129,0.15)", color: "#10b981" }}
-                      >
-                        Active
-                      </span>
-                    </div>
+                  {/* Create Key Form */}
+                  <form onSubmit={handleCreateKey} style={{ display: "flex", gap: 10, marginBottom: 20 }}>
+                    <input
+                      className="set-input"
+                      type="text"
+                      value={newKeyName}
+                      onChange={(e) => setNewKeyName(e.target.value)}
+                      placeholder="e.g. Production LangChain Fleet"
+                      style={{ flex: 1 }}
+                      required
+                    />
+                    <button
+                      type="submit"
+                      className="btn btn-primary"
+                      disabled={creatingKey || !newKeyName.trim()}
+                      style={{ display: "inline-flex", alignItems: "center", gap: 6, flexShrink: 0 }}
+                    >
+                      <Plus style={{ width: 14, height: 14 }} />
+                      {creatingKey ? "Generating..." : "Create API Key"}
+                    </button>
+                  </form>
 
-                    <div className="set-api-key-row">
-                      <code className="set-api-key">
-                        {apiKeyVisible ? token : maskedToken}
-                      </code>
-                      <button
-                        className="btn btn-ghost btn-sm"
-                        onClick={() => setApiKeyVisible(!apiKeyVisible)}
-                      >
-                        {apiKeyVisible ? "Mask" : "Reveal"}
-                      </button>
-                      <button
-                        className="btn btn-primary btn-sm"
-                        onClick={copyToken}
-                        style={{ display: "inline-flex", alignItems: "center", gap: 4 }}
-                      >
-                        {copied ? <Check style={{ width: 12, height: 12 }} /> : <Copy style={{ width: 12, height: 12 }} />}
-                        {copied ? "Copied" : "Copy Token"}
-                      </button>
+                  {/* Newly Created Secret Banner */}
+                  {revealedSecret && (
+                    <div
+                      style={{
+                        padding: 16,
+                        marginBottom: 20,
+                        borderRadius: 8,
+                        background: "rgba(16, 185, 129, 0.08)",
+                        border: "1px solid rgba(16, 185, 129, 0.3)",
+                      }}
+                    >
+                      <div style={{ fontSize: 12, fontWeight: 700, color: "var(--accent-green)", marginBottom: 6 }}>
+                        Copy your new API key now — for security, it will never be displayed again:
+                      </div>
+                      <div className="set-api-key-row">
+                        <code className="set-api-key">{revealedSecret}</code>
+                        <button
+                          type="button"
+                          className="btn btn-primary btn-sm"
+                          onClick={() => copyValue(revealedSecret, "new-secret")}
+                          style={{ display: "inline-flex", alignItems: "center", gap: 4 }}
+                        >
+                          {copiedId === "new-secret" ? <Check style={{ width: 12, height: 12 }} /> : <Copy style={{ width: 12, height: 12 }} />}
+                          {copiedId === "new-secret" ? "Copied" : "Copy Key"}
+                        </button>
+                      </div>
                     </div>
+                  )}
+
+                  {/* Existing Keys List */}
+                  <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                    {loadingKeys ? (
+                      <div style={{ padding: 20, textAlign: "center", color: "var(--text-muted)" }}>Loading organization API keys...</div>
+                    ) : apiKeys.length === 0 ? (
+                      <div className="set-api-card" style={{ textAlign: "center", padding: 24, color: "var(--text-muted)" }}>
+                        No organization API keys yet. Create one above to authenticate your SDK agents.
+                      </div>
+                    ) : (
+                      apiKeys.map((k) => (
+                        <div key={k.key_id} className="set-api-card" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
+                          <div>
+                            <div className="set-api-name">{k.name}</div>
+                            <div className="set-api-created" style={{ fontFamily: "monospace", marginTop: 2 }}>
+                              {k.key_prefix} · Created {new Date(k.created_at).toLocaleDateString()}
+                              {k.last_used_at ? ` · Last used ${new Date(k.last_used_at).toLocaleDateString()}` : " · Never used"}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm"
+                            onClick={() => handleRevokeKey(k.key_id, k.name)}
+                            style={{ color: "var(--accent-red)", display: "inline-flex", alignItems: "center", gap: 4 }}
+                          >
+                            <Trash2 style={{ width: 13, height: 13 }} />
+                            Revoke
+                          </button>
+                        </div>
+                      ))
+                    )}
                   </div>
 
                   <div
@@ -399,7 +524,7 @@ export default function SettingsPage() {
                       SDK Agent Integration
                     </div>
                     <p style={{ fontSize: 12, color: "var(--text-muted)", margin: "0 0 10px" }}>
-                      Pass your token into the Python SDK or environment variables:
+                      Pass your organization key into the Python SDK or environment variables:
                     </p>
                     <pre
                       style={{
@@ -412,7 +537,7 @@ export default function SettingsPage() {
                         overflowX: "auto",
                       }}
                     >
-                      {`export VELYRION_API_URL="${API_BASE}"\nexport VELYRION_API_KEY="${apiKeyVisible ? token : maskedToken}"`}
+                      {`export VELYRION_API_URL="${API_BASE}"\nexport VELYRION_API_KEY="${revealedSecret || "vlr_sk_your_org_key"}"`}
                     </pre>
                   </div>
                 </>
@@ -424,7 +549,7 @@ export default function SettingsPage() {
           {activeTab === "notifications" && (
             <div className="set-section">
               <h2 className="set-section-title">Notification Routing</h2>
-              <p className="set-desc">Configure threshold alerts and operational digest triggers.</p>
+              <p className="set-desc">Configure threshold alerts and operational digest triggers (persisted to your profile).</p>
 
               <div className="set-notif-list">
                 {notifications.map((n) => (
@@ -447,9 +572,10 @@ export default function SettingsPage() {
               <button
                 className="btn btn-primary"
                 onClick={savePreferences}
+                disabled={saving}
                 style={{ marginTop: 16 }}
               >
-                Save Preferences
+                {saving ? "Saving..." : "Save Notification Preferences"}
               </button>
             </div>
           )}

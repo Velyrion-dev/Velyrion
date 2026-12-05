@@ -6,7 +6,7 @@ from sqlalchemy import select, delete
 from database import get_db
 from models import Agent, InsuranceProfile, User
 from auth import get_current_user
-from routers.user_scope import get_user_agent_ids
+from routers.user_scope import get_user_agent_ids, require_operator_access
 
 router = APIRouter(prefix="/api/insurance-scoring", tags=["insurance-scoring"])
 
@@ -16,9 +16,15 @@ TIERS = {
 }
 
 
-async def compute_insurance(db: AsyncSession):
-    agents = (await db.execute(select(Agent))).scalars().all()
-    await db.execute(delete(InsuranceProfile))
+async def compute_insurance(db: AsyncSession, target_agent_ids: list[str] | None = None):
+    if target_agent_ids is not None:
+        if not target_agent_ids:
+            return []
+        agents = (await db.execute(select(Agent).where(Agent.agent_id.in_(target_agent_ids)))).scalars().all()
+        await db.execute(delete(InsuranceProfile).where(InsuranceProfile.agent_id.in_(target_agent_ids)))
+    else:
+        agents = (await db.execute(select(Agent))).scalars().all()
+        await db.execute(delete(InsuranceProfile))
 
     profiles = []
     for agent in agents:
@@ -90,8 +96,7 @@ async def list_profiles(
     )
     profiles = result.scalars().all()
     if not profiles:
-        profiles = await compute_insurance(db)
-        profiles = [p for p in profiles if p.agent_id in agent_ids]
+        profiles = await compute_insurance(db, agent_ids)
     return [
         {
             "profile_id": p.profile_id, "agent_id": p.agent_id, "risk_score": p.risk_score,
@@ -105,10 +110,9 @@ async def list_profiles(
 
 @router.post("/recompute")
 async def recompute(
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_operator_access),
     db: AsyncSession = Depends(get_db),
 ):
-    profiles = await compute_insurance(db)
     agent_ids = await get_user_agent_ids(user, db)
-    user_profiles = [p for p in profiles if p.agent_id in agent_ids]
-    return {"recomputed": len(user_profiles)}
+    profiles = await compute_insurance(db, agent_ids)
+    return {"recomputed": len(profiles)}

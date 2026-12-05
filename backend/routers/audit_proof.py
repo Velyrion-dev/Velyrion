@@ -66,8 +66,12 @@ async def get_event_proof(
     if target.agent_id not in agent_ids:
         raise HTTPException(404, "Event not found")
     
-    # Get all events for Merkle tree
-    stmt = select(AuditLog).order_by(AuditLog.timestamp.asc())
+    # Get org-scoped events for Merkle tree
+    stmt = (
+        select(AuditLog)
+        .where(AuditLog.agent_id.in_(agent_ids))
+        .order_by(AuditLog.timestamp.asc())
+    )
     result = await db.execute(stmt)
     events = result.scalars().all()
     

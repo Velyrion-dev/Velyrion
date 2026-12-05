@@ -8,7 +8,7 @@ from models import Incident, Agent, User
 from schemas import IncidentResponse
 from engines.incident_engine import resolve_incident
 from auth import get_current_user
-from routers.user_scope import get_user_agent_ids
+from routers.user_scope import get_user_agent_ids, require_operator_access
 
 router = APIRouter(prefix="/api/incidents", tags=["incidents"])
 
@@ -41,7 +41,7 @@ async def list_incidents(
 @router.post("/{incident_id}/resolve")
 async def resolve(
     incident_id: str,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_operator_access),
     db: AsyncSession = Depends(get_db),
 ):
     agent_ids = await get_user_agent_ids(user, db)

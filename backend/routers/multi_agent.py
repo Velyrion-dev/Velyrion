@@ -7,7 +7,7 @@ from database import get_db
 from models import AgentFlow, InterAgentPolicy, Agent, User
 from pydantic import BaseModel
 from auth import get_current_user
-from routers.user_scope import get_user_agent_ids
+from routers.user_scope import get_user_agent_ids, get_user_org_id, require_operator_access
 
 router = APIRouter(prefix="/api/multi-agent", tags=["multi-agent"])
 
@@ -38,7 +38,7 @@ async def list_flows(limit: int = 50, user: User = Depends(get_current_user), db
     flows = result.scalars().all()
 
     agent_map = {}
-    agents = (await db.execute(select(Agent).where(Agent.owner_id == user.user_id))).scalars().all()
+    agents = (await db.execute(select(Agent).where(Agent.agent_id.in_(agent_ids)))).scalars().all()
     for a in agents:
         agent_map[a.agent_id] = a.agent_name
 
@@ -55,7 +55,10 @@ async def list_flows(limit: int = 50, user: User = Depends(get_current_user), db
 
 
 @router.post("/flows")
-async def create_flow(data: FlowCreate, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+async def create_flow(data: FlowCreate, user: User = Depends(require_operator_access), db: AsyncSession = Depends(get_db)):
+    agent_ids = await get_user_agent_ids(user, db)
+    if data.from_agent_id not in agent_ids and data.to_agent_id not in agent_ids:
+        raise HTTPException(404, "Referenced agent not found in your scope")
     flow = AgentFlow(
         from_agent_id=data.from_agent_id, to_agent_id=data.to_agent_id,
         action=data.action, status=data.status,
@@ -67,16 +70,25 @@ async def create_flow(data: FlowCreate, user: User = Depends(get_current_user), 
 
 @router.get("/flows/stats")
 async def flow_stats(user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    total = (await db.execute(select(func.count()).select_from(AgentFlow))).scalar() or 0
-    governed = (await db.execute(select(func.count()).where(AgentFlow.status == "governed"))).scalar() or 0
-    blocked = (await db.execute(select(func.count()).where(AgentFlow.status == "blocked"))).scalar() or 0
-    pending = (await db.execute(select(func.count()).where(AgentFlow.status == "pending"))).scalar() or 0
+    agent_ids = await get_user_agent_ids(user, db)
+    if not agent_ids:
+        return {"total": 0, "governed": 0, "blocked": 0, "pending": 0}
+    scope_filter = (AgentFlow.from_agent_id.in_(agent_ids)) | (AgentFlow.to_agent_id.in_(agent_ids))
+    total = (await db.execute(select(func.count()).select_from(AgentFlow).where(scope_filter))).scalar() or 0
+    governed = (await db.execute(select(func.count()).where(scope_filter, AgentFlow.status == "governed"))).scalar() or 0
+    blocked = (await db.execute(select(func.count()).where(scope_filter, AgentFlow.status == "blocked"))).scalar() or 0
+    pending = (await db.execute(select(func.count()).where(scope_filter, AgentFlow.status == "pending"))).scalar() or 0
     return {"total": total, "governed": governed, "blocked": blocked, "pending": pending}
 
 
 @router.get("/policies")
 async def list_policies(user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    result = await db.execute(select(InterAgentPolicy).order_by(InterAgentPolicy.created_at.desc()))
+    org_id = await get_user_org_id(user, db)
+    if not org_id:
+        return []
+    result = await db.execute(
+        select(InterAgentPolicy).where(InterAgentPolicy.org_id == org_id).order_by(InterAgentPolicy.created_at.desc())
+    )
     policies = result.scalars().all()
     return [
         {
@@ -88,8 +100,9 @@ async def list_policies(user: User = Depends(get_current_user), db: AsyncSession
 
 
 @router.post("/policies")
-async def create_policy(data: PolicyCreate, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    policy = InterAgentPolicy(name=data.name, rule=data.rule, enforcement=data.enforcement)
+async def create_policy(data: PolicyCreate, user: User = Depends(require_operator_access), db: AsyncSession = Depends(get_db)):
+    org_id = await get_user_org_id(user, db)
+    policy = InterAgentPolicy(org_id=org_id, name=data.name, rule=data.rule, enforcement=data.enforcement)
     db.add(policy)
     await db.commit()
     return {"policy_id": policy.policy_id}

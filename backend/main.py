@@ -31,6 +31,7 @@ from routers import governance_score, threat_intel, behavioral_dna, regulatory, 
 from routers import auth as auth_router
 from routers import org as org_router
 from routers import platform_admin
+from routers import api_keys
 from ws_manager import ws_manager
 
 # ── Structured Logging ──────────────────────────────────────────────────────────
@@ -156,10 +157,10 @@ async def request_middleware(request: Request, call_next):
     window.append(now)
     rate_limit_store[client_ip] = window
 
-    # API key auth (only for /api/ endpoints, skip docs)
+    # Legacy global API key check (only when VELYRION_API_KEY env var is explicitly set; per-org vlr_sk_ keys are validated by api_keys router)
     if API_KEY and request.url.path.startswith("/api/"):
         auth_header = request.headers.get("x-api-key", "")
-        if auth_header != API_KEY:
+        if not auth_header.startswith("vlr_sk_") and auth_header != API_KEY:
             logger.warning(f"[{request_id}] Unauthorized API access attempt from {client_ip}")
             return JSONResponse(
                 status_code=401,
@@ -256,6 +257,7 @@ app.include_router(multi_agent.router)
 app.include_router(copilot.router)
 app.include_router(org_router.router)
 app.include_router(platform_admin.router)
+app.include_router(api_keys.router)
 
 
 # ── System Endpoints ───────────────────────────────────────────────────────────

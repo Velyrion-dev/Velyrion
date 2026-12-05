@@ -1,13 +1,20 @@
-"""Policy Engine Router — YAML-based governance policy management."""
+"""Policy Engine Router — DB-persisted, org-scoped governance policies with YAML template defaults."""
 
+import re
 import yaml
-import os
 from pathlib import Path
 from fastapi import APIRouter, HTTPException, Depends
 from pydantic import BaseModel
-from auth import get_current_user, require_role
-from models import User, UserRole
-import re
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import select
+from database import get_db
+from auth import get_current_user
+from models import User, GovernancePolicy
+from routers.user_scope import (
+    get_user_org_id,
+    require_admin_access,
+    require_operator_access,
+)
 
 router = APIRouter(prefix="/api/policies", tags=["policies"])
 
@@ -15,12 +22,19 @@ POLICY_DIR = Path(__file__).parent.parent.parent / "policies"
 
 
 def _validate_filename(filename: str) -> str:
-    """Validate filename to prevent path traversal."""
+    """Validate policy identifier to prevent path traversal."""
     if not filename or ".." in filename or "/" in filename or "\\" in filename:
-        raise HTTPException(400, "Invalid filename")
-    if not re.match(r'^[a-zA-Z0-9_\-]+\.yaml$', filename):
+        raise HTTPException(400, "Invalid policy filename")
+    if not re.match(r"^[a-zA-Z0-9_\-]+\.yaml$", filename):
         raise HTTPException(400, "Filename must be alphanumeric with .yaml extension")
     return filename
+
+
+def _slugify_filename(name: str) -> str:
+    slug = re.sub(r"[^a-zA-Z0-9_\-]+", "-", name.strip().lower()).strip("-")
+    if not slug:
+        raise HTTPException(400, "Invalid policy name")
+    return f"{slug}.yaml"
 
 
 class PolicyRule(BaseModel):
@@ -46,84 +60,160 @@ class PolicyResponse(BaseModel):
     rules_count: int
 
 
+async def ensure_org_default_policies(db: AsyncSession, org_id: str | None) -> list[GovernancePolicy]:
+    """Ensure the org has persisted DB policies; seed from YAML templates on first access."""
+    if org_id:
+        stmt = select(GovernancePolicy).where(GovernancePolicy.org_id == org_id)
+    else:
+        stmt = select(GovernancePolicy).where(GovernancePolicy.org_id.is_(None))
+    existing = (await db.execute(stmt)).scalars().all()
+    if existing:
+        return list(existing)
+
+    seeded: list[GovernancePolicy] = []
+    if POLICY_DIR.exists():
+        for f in sorted(POLICY_DIR.glob("*.yaml")):
+            try:
+                with open(f, encoding="utf-8") as fh:
+                    data = yaml.safe_load(fh)
+                p = data.get("policy", data)
+                row = GovernancePolicy(
+                    org_id=org_id,
+                    filename=f.name,
+                    name=p.get("name", f.stem),
+                    version=str(p.get("version", "1.0")),
+                    agents=p.get("agents", ["*"]),
+                    rules=p.get("rules", []),
+                    enabled=True,
+                )
+                db.add(row)
+                seeded.append(row)
+            except Exception:
+                pass
+        if seeded:
+            await db.commit()
+    return seeded
+
+
 # ── List all policies ────────────────────────────────────────────────────
 
 @router.get("", response_model=list[PolicyResponse])
-async def list_policies(user: User = Depends(get_current_user)):
-    """List all YAML policy files."""
-    policies = []
-    if not POLICY_DIR.exists():
-        return policies
-
-    for f in sorted(POLICY_DIR.glob("*.yaml")):
-        try:
-            with open(f) as fh:
-                data = yaml.safe_load(fh)
-            p = data.get("policy", data)
-            policies.append(PolicyResponse(
-                filename=f.name,
-                name=p.get("name", f.stem),
-                version=p.get("version", "1.0"),
-                agents=p.get("agents", ["*"]),
-                rules_count=len(p.get("rules", [])),
-            ))
-        except Exception:
-            pass
-
-    return policies
+async def list_policies(
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """List all governance policies for the user's organization."""
+    org_id = await get_user_org_id(user, db)
+    rows = await ensure_org_default_policies(db, org_id)
+    return [
+        PolicyResponse(
+            filename=r.filename,
+            name=r.name,
+            version=r.version,
+            agents=list(r.agents or ["*"]),
+            rules_count=len(r.rules or []),
+        )
+        for r in rows
+    ]
 
 
 # ── Get a specific policy ────────────────────────────────────────────────
 
 @router.get("/{filename}")
-async def get_policy(filename: str, user: User = Depends(get_current_user)):
-    """Get full policy content by filename."""
+async def get_policy(
+    filename: str,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Get full policy content by filename within the user's organization."""
     filename = _validate_filename(filename)
-    path = POLICY_DIR / filename
-    if not path.exists() or not path.suffix == ".yaml":
+    org_id = await get_user_org_id(user, db)
+    await ensure_org_default_policies(db, org_id)
+
+    stmt = select(GovernancePolicy).where(GovernancePolicy.filename == filename)
+    if org_id:
+        stmt = stmt.where(GovernancePolicy.org_id == org_id)
+    else:
+        stmt = stmt.where(GovernancePolicy.org_id.is_(None))
+    row = (await db.execute(stmt)).scalars().first()
+    if not row:
         raise HTTPException(404, f"Policy '{filename}' not found")
 
-    with open(path) as f:
-        data = yaml.safe_load(f)
-    return data
+    return {
+        "policy": {
+            "name": row.name,
+            "version": row.version,
+            "agents": list(row.agents or ["*"]),
+            "rules": list(row.rules or []),
+        }
+    }
 
 
 # ── Create/update a policy ───────────────────────────────────────────────
 
 @router.post("", status_code=201)
-async def create_policy(policy: PolicySchema, user: User = Depends(require_role(UserRole.ADMIN, UserRole.OPERATOR))):
-    """Create or update a YAML policy file."""
-    POLICY_DIR.mkdir(parents=True, exist_ok=True)
+async def create_policy(
+    policy: PolicySchema,
+    user: User = Depends(require_admin_access),
+    db: AsyncSession = Depends(get_db),
+):
+    """Create or update an org-scoped governance policy (Admin only)."""
+    org_id = await get_user_org_id(user, db)
+    filename = _validate_filename(_slugify_filename(policy.name))
 
-    filename = policy.name.lower().replace(" ", "-") + ".yaml"
-    path = POLICY_DIR / filename
+    stmt = select(GovernancePolicy).where(GovernancePolicy.filename == filename)
+    if org_id:
+        stmt = stmt.where(GovernancePolicy.org_id == org_id)
+    else:
+        stmt = stmt.where(GovernancePolicy.org_id.is_(None))
+    existing = (await db.execute(stmt)).scalars().first()
 
-    data = {
-        "policy": {
-            "name": policy.name,
-            "version": policy.version,
-            "agents": policy.agents,
-            "rules": [r.model_dump() for r in policy.rules],
-        }
-    }
+    rules_payload = [r.model_dump() for r in policy.rules]
+    if existing:
+        existing.name = policy.name
+        existing.version = policy.version
+        existing.agents = policy.agents
+        existing.rules = rules_payload
+        existing.enabled = True
+    else:
+        db.add(GovernancePolicy(
+            org_id=org_id,
+            created_by=user.user_id,
+            filename=filename,
+            name=policy.name,
+            version=policy.version,
+            agents=policy.agents,
+            rules=rules_payload,
+            enabled=True,
+        ))
 
-    with open(path, "w") as f:
-        yaml.dump(data, f, default_flow_style=False, sort_keys=False)
-
+    await db.commit()
     return {"filename": filename, "message": f"Policy '{policy.name}' saved"}
 
 
 # ── Delete a policy ─────────────────────────────────────────────────────
 
 @router.delete("/{filename}")
-async def delete_policy(filename: str, user: User = Depends(require_role(UserRole.ADMIN))):
-    """Delete a policy file."""
+async def delete_policy(
+    filename: str,
+    user: User = Depends(require_admin_access),
+    db: AsyncSession = Depends(get_db),
+):
+    """Delete an org-scoped policy (Admin only)."""
     filename = _validate_filename(filename)
-    path = POLICY_DIR / filename
-    if not path.exists():
+    org_id = await get_user_org_id(user, db)
+
+    stmt = select(GovernancePolicy).where(GovernancePolicy.filename == filename)
+    if org_id:
+        stmt = stmt.where(GovernancePolicy.org_id == org_id)
+    else:
+        stmt = stmt.where(GovernancePolicy.org_id.is_(None))
+    row = (await db.execute(stmt)).scalars().first()
+    if not row:
         raise HTTPException(404, f"Policy '{filename}' not found")
 
-    os.remove(path)
+    await db.delete(row)
+    await db.commit()
     return {"message": f"Policy '{filename}' deleted"}
 
 
@@ -149,46 +239,63 @@ class EvalViolation(BaseModel):
     policy_file: str
 
 
-@router.post("/evaluate", response_model=list[EvalViolation])
-async def evaluate_policies(req: EvalRequest, user: User = Depends(get_current_user)):
-    """Evaluate all policies against a proposed action."""
-    # Lazy import to avoid circular dependency
+def evaluate_policy_rows(rows: list[GovernancePolicy], req_kwargs: dict) -> list[EvalViolation]:
+    """Evaluate a list of DB GovernancePolicy rows using the SDK Policy evaluator."""
     import sys
-    sys.path.insert(0, str(Path(__file__).parent.parent.parent / "sdk"))
+    sdk_dir = str(Path(__file__).parent.parent.parent / "sdk")
+    if sdk_dir not in sys.path:
+        sys.path.insert(0, sdk_dir)
 
-    try:
-        from velyrion.policy import Policy
-    except ImportError:
-        raise HTTPException(500, "SDK policy module not available")
+    from velyrion.policy import Policy
 
-    all_violations = []
-
-    if not POLICY_DIR.exists():
-        return all_violations
-
-    for f in POLICY_DIR.glob("*.yaml"):
+    all_violations: list[EvalViolation] = []
+    for row in rows:
+        if not row.enabled:
+            continue
         try:
-            policy = Policy.from_file(str(f))
-            violations = policy.evaluate(
-                agent_id=req.agent_id,
-                tool=req.tool_used,
-                task=req.task,
-                confidence=req.confidence_score,
-                tokens=req.token_cost,
-                duration_ms=req.duration_ms,
-                cost_usd=req.cost_usd,
-                allowed_tools=req.allowed_tools,
-                max_token_budget=req.max_token_budget,
-            )
+            policy = Policy.from_dict({
+                "policy": {
+                    "name": row.name,
+                    "version": row.version,
+                    "agents": list(row.agents or ["*"]),
+                    "rules": list(row.rules or []),
+                }
+            })
+            violations = policy.evaluate(**req_kwargs)
             for v in violations:
                 all_violations.append(EvalViolation(
                     rule_name=v.rule_name,
                     action=v.action,
                     severity=v.severity,
                     message=v.message,
-                    policy_file=f.name,
+                    policy_file=row.filename,
                 ))
         except Exception:
             pass
-
     return all_violations
+
+
+@router.post("/evaluate", response_model=list[EvalViolation])
+async def evaluate_policies(
+    req: EvalRequest,
+    user: User = Depends(require_operator_access),
+    db: AsyncSession = Depends(get_db),
+):
+    """Evaluate all active org policies against a proposed action."""
+    org_id = await get_user_org_id(user, db)
+    rows = await ensure_org_default_policies(db, org_id)
+
+    try:
+        return evaluate_policy_rows(rows, {
+            "agent_id": req.agent_id,
+            "tool": req.tool_used,
+            "task": req.task,
+            "confidence": req.confidence_score,
+            "tokens": req.token_cost,
+            "duration_ms": req.duration_ms,
+            "cost_usd": req.cost_usd,
+            "allowed_tools": req.allowed_tools,
+            "max_token_budget": req.max_token_budget,
+        })
+    except ImportError:
+        raise HTTPException(500, "SDK policy module not available")

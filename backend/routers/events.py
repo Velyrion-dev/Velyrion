@@ -1,8 +1,10 @@
-"""Event Logging Router — webhook ingestion with permission/anomaly checks."""
+"""Event Logging Router — SDK event ingestion with auth, policy evaluation, anomaly detection, and org-scoped audit chain."""
 
-from fastapi import APIRouter, Depends, HTTPException
+import os
+from datetime import datetime, timedelta
+from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select
+from sqlalchemy import select, func
 from database import get_db
 from models import (
     Agent, AuditLog, Violation, ApprovalRequest, RiskLevel,
@@ -15,20 +17,100 @@ from engines.incident_engine import create_incident
 from engines.alert_engine import dispatch_alert
 from engines.crypto_chain import compute_event_hash, GENESIS_HASH
 from ws_manager import ws_manager
+from auth import get_current_user, decode_token
+from routers.user_scope import get_user_agent_ids, get_user_org_id
+from routers.api_keys import resolve_sdk_org_id
+from routers.policies import ensure_org_default_policies, evaluate_policy_rows
 
 router = APIRouter(prefix="/api", tags=["events"])
 
 
+def _severity_to_risk(sev: str) -> RiskLevel:
+    try:
+        return RiskLevel(sev.upper())
+    except ValueError:
+        return RiskLevel.MEDIUM
+
+
+async def _attach_org_chain_hash(db: AsyncSession, audit: AuditLog, agent: Agent) -> None:
+    """Compute SHA-256 hash linked to the previous event within the same organization."""
+    if agent.org_id:
+        org_agent_ids = [
+            row[0]
+            for row in (
+                await db.execute(select(Agent.agent_id).where(Agent.org_id == agent.org_id))
+            ).all()
+        ]
+    else:
+        org_agent_ids = [agent.agent_id]
+
+    last_event = await db.execute(
+        select(AuditLog)
+        .where(
+            AuditLog.event_id != audit.event_id,
+            AuditLog.agent_id.in_(org_agent_ids),
+        )
+        .order_by(AuditLog.timestamp.desc())
+        .limit(1)
+    )
+    prev = last_event.scalar_one_or_none()
+    prev_hash = prev.event_hash if prev and prev.event_hash else GENESIS_HASH
+
+    audit.previous_hash = prev_hash
+    audit.event_hash = compute_event_hash(
+        event_id=audit.event_id,
+        timestamp=audit.timestamp.isoformat(),
+        agent_id=audit.agent_id,
+        task_description=audit.task_description,
+        tool_used=audit.tool_used,
+        token_cost=audit.token_cost,
+        risk_level=audit.risk_level.value if hasattr(audit.risk_level, "value") else str(audit.risk_level),
+        previous_hash=prev_hash,
+    )
+
+
+async def _authorize_event_ingestion(request: Request, db: AsyncSession) -> tuple[str | None, User | None]:
+    """Authenticate ingestion via `vlr_sk_` API key or Bearer JWT; enforce in production."""
+    sdk_org_id = await resolve_sdk_org_id(request, db)
+    if sdk_org_id:
+        return sdk_org_id, None
+
+    auth_hdr = request.headers.get("authorization", "").strip()
+    if auth_hdr.lower().startswith("bearer "):
+        token = auth_hdr[7:].strip()
+        try:
+            payload = decode_token(token)
+            if payload.get("type") == "access" and payload.get("sub"):
+                user = await db.get(User, payload["sub"])
+                if user:
+                    org_id = await get_user_org_id(user, db)
+                    return org_id, user
+        except Exception:
+            raise HTTPException(status_code=401, detail="Invalid or expired Bearer token")
+        raise HTTPException(status_code=401, detail="Invalid credentials")
+
+    is_prod = os.getenv("ENV", os.getenv("RAILWAY_ENVIRONMENT", "development")).lower() in ("production", "prod")
+    if is_prod or os.getenv("REQUIRE_SDK_AUTH", "").lower() == "true":
+        raise HTTPException(status_code=401, detail="Authentication required: pass x-api-key or Bearer token")
+
+    return None, None
+
+
 @router.post("/agent/event", response_model=EventResponse, status_code=201)
-async def ingest_event(event: EventCreate, db: AsyncSession = Depends(get_db)):
+async def ingest_event(
+    event: EventCreate,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
     """
-    Main webhook endpoint — receives agent events, validates permissions,
-    detects anomalies, and triggers appropriate responses.
+    Main ingestion endpoint — authenticates SDK/user, evaluates permissions and
+    DB-persisted org policies, detects anomalies, and logs hash-chained audit records.
     """
-    # 1. Check agent exists
+    caller_org_id, caller_user = await _authorize_event_ingestion(request, db)
+
+    # 1. Check agent exists & verify tenant ownership
     agent = await db.get(Agent, event.agent_id)
     if not agent:
-        # Unregistered agent — block + log violation
         violation = Violation(
             agent_id=event.agent_id,
             violation_type="UNREGISTERED_AGENT",
@@ -39,19 +121,79 @@ async def ingest_event(event: EventCreate, db: AsyncSession = Depends(get_db)):
         db.add(violation)
         await dispatch_alert(
             db, AlertType.VIOLATION, event.agent_id,
-            f"Unregistered agent action blocked",
+            "Unregistered agent action blocked",
             RiskLevel.HIGH, "BLOCKED",
             "Register the agent before allowing actions",
         )
         await db.commit()
         raise HTTPException(status_code=403, detail="Unregistered agent — action blocked")
 
-    # Fill in agent name if not provided
+    if caller_org_id and caller_org_id != "__legacy__":
+        if agent.org_id and agent.org_id != caller_org_id:
+            raise HTTPException(status_code=403, detail="API key does not have permission for this agent")
+    if caller_user:
+        allowed_ids = await get_user_agent_ids(caller_user, db)
+        if agent.agent_id not in allowed_ids:
+            raise HTTPException(status_code=403, detail="User does not have access to this agent")
+
     if not event.agent_name:
         event.agent_name = agent.agent_name
 
-    # 2. Permission checks
+    # 2. Permission & custom DB policy checks
     violations = await check_permissions(db, agent, event)
+    policy_hitl_reason = ""
+
+    # Count recent actions in last hour for rate-limit rules
+    one_hour_ago = datetime.utcnow() - timedelta(hours=1)
+    actions_last_hour = (
+        await db.execute(
+            select(func.count()).select_from(AuditLog).where(
+                AuditLog.agent_id == agent.agent_id,
+                AuditLog.timestamp >= one_hour_ago,
+            )
+        )
+    ).scalar() or 0
+
+    policy_rows = await ensure_org_default_policies(db, agent.org_id)
+    # Deduplicate against built-in permission checks so we don't double-penalize identical conditions
+    existing_types = {v.violation_type for v in violations}
+    policy_evals = evaluate_policy_rows(policy_rows, {
+        "agent_id": agent.agent_id,
+        "tool": event.tool_used,
+        "task": event.task_description,
+        "confidence": event.confidence_score,
+        "tokens": event.token_cost,
+        "duration_ms": event.duration_ms,
+        "cost_usd": event.compute_cost_usd,
+        "allowed_tools": agent.allowed_tools or [],
+        "allowed_data_sources": agent.allowed_data_sources or [],
+        "max_token_budget": agent.max_token_budget,
+        "actions_last_hour": actions_last_hour,
+    })
+
+    for pv in policy_evals:
+        act = pv.action.upper()
+        if act == "REQUIRE_APPROVAL":
+            if not policy_hitl_reason:
+                policy_hitl_reason = f"Policy '{pv.rule_name}': {pv.message}"
+            continue
+        if act in ("BLOCK", "KILL", "WARN", "THROTTLE"):
+            vtype = f"POLICY_{pv.rule_name.upper().replace(' ', '_')[:64]}"
+            # Skip duplicate if built-in permission check already caught exact same rule category
+            if "tool" in pv.rule_name.lower() and "TOOL_PERMISSION_DENIED" in existing_types:
+                continue
+            if "token" in pv.rule_name.lower() and "TOKEN_BUDGET_EXCEEDED" in existing_types:
+                continue
+            action_taken = "BLOCKED" if act in ("BLOCK", "KILL") else "FLAGGED"
+            sev = RiskLevel.CRITICAL if act == "KILL" else _severity_to_risk(pv.severity)
+            violations.append(Violation(
+                agent_id=agent.agent_id,
+                violation_type=vtype,
+                description=f"[{pv.policy_file}] {pv.message or pv.rule_name}",
+                severity=sev,
+                action_taken=action_taken,
+            ))
+
     risk_level = RiskLevel.LOW
 
     if violations:
@@ -59,7 +201,6 @@ async def ingest_event(event: EventCreate, db: AsyncSession = Depends(get_db)):
             db.add(v)
         agent.total_violations += len(violations)
 
-        # Determine highest severity
         severities = [v.severity for v in violations]
         if RiskLevel.CRITICAL in severities:
             risk_level = RiskLevel.CRITICAL
@@ -68,7 +209,6 @@ async def ingest_event(event: EventCreate, db: AsyncSession = Depends(get_db)):
         elif RiskLevel.MEDIUM in severities:
             risk_level = RiskLevel.MEDIUM
 
-        # Critical => incident response
         if has_critical_violation(violations):
             incident = await create_incident(
                 db, agent, violations[0].violation_type,
@@ -86,7 +226,6 @@ async def ingest_event(event: EventCreate, db: AsyncSession = Depends(get_db)):
                 detail=f"CRITICAL violation — agent locked. Incident: {incident.incident_id}"
             )
 
-        # Blocking violations => reject
         if has_blocking_violation(violations):
             await dispatch_alert(
                 db, AlertType.VIOLATION, agent.agent_id,
@@ -94,7 +233,6 @@ async def ingest_event(event: EventCreate, db: AsyncSession = Depends(get_db)):
                 risk_level, "BLOCKED",
                 "Review agent permissions",
             )
-            # Still log the event for audit trail
             audit = AuditLog(
                 agent_id=agent.agent_id,
                 agent_name=agent.agent_name,
@@ -110,16 +248,17 @@ async def ingest_event(event: EventCreate, db: AsyncSession = Depends(get_db)):
                 risk_level=risk_level,
             )
             db.add(audit)
+            await db.flush()
+            await _attach_org_chain_hash(db, audit, agent)
             await db.commit()
             await db.refresh(audit)
             raise HTTPException(status_code=403, detail=f"Action blocked: {violations[0].description}")
 
     # 3. Human-in-the-loop checks
-    hitl_required = False
-    hitl_reason = ""
+    hitl_required = bool(policy_hitl_reason)
+    hitl_reason = policy_hitl_reason
 
-    # Check if task type requires approval
-    if agent.requires_human_approval_for:
+    if not hitl_required and agent.requires_human_approval_for:
         for trigger in agent.requires_human_approval_for:
             trigger_lower = trigger.lower()
             if trigger_lower in event.task_description.lower() or trigger_lower in event.tool_used.lower():
@@ -127,8 +266,7 @@ async def ingest_event(event: EventCreate, db: AsyncSession = Depends(get_db)):
                 hitl_reason = f"Task matches HITL trigger: {trigger}"
                 break
 
-    # Confidence below 0.5
-    if event.confidence_score < 0.5:
+    if not hitl_required and event.confidence_score < 0.5:
         hitl_required = True
         hitl_reason = f"Confidence score ({event.confidence_score}) below 0.5 threshold"
 
@@ -151,12 +289,12 @@ async def ingest_event(event: EventCreate, db: AsyncSession = Depends(get_db)):
 
     # 4. Determine risk level based on confidence
     if risk_level == RiskLevel.LOW:
-        if event.confidence_score < 0.6:
-            risk_level = RiskLevel.MEDIUM
-        elif event.confidence_score < 0.3:
+        if event.confidence_score < 0.3:
             risk_level = RiskLevel.HIGH
+        elif event.confidence_score < 0.6:
+            risk_level = RiskLevel.MEDIUM
 
-    # 5. Create audit log entry (immutable) with cryptographic hash chain
+    # 5. Create immutable audit log entry with org-scoped cryptographic hash chain
     audit = AuditLog(
         agent_id=agent.agent_id,
         agent_name=agent.agent_name,
@@ -173,28 +311,7 @@ async def ingest_event(event: EventCreate, db: AsyncSession = Depends(get_db)):
     )
     db.add(audit)
     await db.flush()
-
-    # Compute cryptographic hash chain
-    last_event = await db.execute(
-        select(AuditLog)
-        .where(AuditLog.event_id != audit.event_id)
-        .order_by(AuditLog.timestamp.desc())
-        .limit(1)
-    )
-    prev = last_event.scalar_one_or_none()
-    prev_hash = prev.event_hash if prev and prev.event_hash else GENESIS_HASH
-
-    audit.previous_hash = prev_hash
-    audit.event_hash = compute_event_hash(
-        event_id=audit.event_id,
-        timestamp=audit.timestamp.isoformat(),
-        agent_id=audit.agent_id,
-        task_description=audit.task_description,
-        tool_used=audit.tool_used,
-        token_cost=audit.token_cost,
-        risk_level=audit.risk_level.value if hasattr(audit.risk_level, 'value') else str(audit.risk_level),
-        previous_hash=prev_hash,
-    )
+    await _attach_org_chain_hash(db, audit, agent)
     await db.flush()
 
     # 6. Anomaly detection
@@ -216,7 +333,7 @@ async def ingest_event(event: EventCreate, db: AsyncSession = Depends(get_db)):
     await db.commit()
     await db.refresh(audit)
 
-    # 8. Broadcast to WebSocket clients (real-time dashboard)
+    # 8. Broadcast to WebSocket clients
     try:
         await ws_manager.broadcast_event(audit)
         for v in violations:
@@ -224,12 +341,9 @@ async def ingest_event(event: EventCreate, db: AsyncSession = Depends(get_db)):
         for a in anomalies:
             await ws_manager.broadcast_anomaly(a)
     except Exception:
-        pass  # WebSocket errors should never break event processing
+        pass
 
     return audit
-
-from auth import get_current_user
-from routers.user_scope import get_user_agent_ids
 
 
 @router.get("/events", response_model=list[EventResponse])
@@ -255,4 +369,3 @@ async def list_events(
         stmt = stmt.where(AuditLog.risk_level == risk_level)
     result = await db.execute(stmt)
     return result.scalars().all()
-

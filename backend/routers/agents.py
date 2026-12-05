@@ -6,9 +6,9 @@ from sqlalchemy import select
 from database import get_db
 from models import Agent, AgentStatus, User
 from schemas import AgentCreate, AgentUpdate, AgentResponse
-from auth import get_current_user, require_role
-from models import UserRole
-from routers.user_scope import get_user_org_id
+from auth import get_current_user
+from models import AgentGroupMember, AgentGroupAssignment
+from routers.user_scope import get_user_org_id, get_user_agent_ids, require_operator_access
 
 router = APIRouter(prefix="/api/agents", tags=["agents"])
 
@@ -16,15 +16,12 @@ router = APIRouter(prefix="/api/agents", tags=["agents"])
 # ── Helper: verify agent belongs to current user ─────────────────────────────
 
 async def _get_user_agent(agent_id: str, user: User, db: AsyncSession) -> Agent:
-    """Fetch an agent and verify it belongs to the current user's org."""
+    """Fetch an agent and verify it belongs to the current user's accessible scope."""
     agent = await db.get(Agent, agent_id)
     if not agent:
         raise HTTPException(status_code=404, detail="Agent not found")
-    # Check org membership OR direct ownership
-    org_id = await get_user_org_id(user, db)
-    if org_id and agent.org_id == org_id:
-        return agent
-    if agent.owner_id == user.user_id:
+    allowed_ids = await get_user_agent_ids(user, db)
+    if agent.agent_id in allowed_ids:
         return agent
     raise HTTPException(status_code=404, detail="Agent not found")
 
@@ -34,7 +31,7 @@ async def _get_user_agent(agent_id: str, user: User, db: AsyncSession) -> Agent:
 @router.post("", response_model=AgentResponse, status_code=201)
 async def register_agent(
     data: AgentCreate,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_operator_access),
     db: AsyncSession = Depends(get_db),
 ):
     org_id = await get_user_org_id(user, db)
@@ -52,6 +49,16 @@ async def register_agent(
         compliance_frameworks=data.compliance_frameworks,
     )
     db.add(agent)
+    await db.flush()
+
+    # If creator is an Operator scoped by groups, link new agent to their groups so they can see it
+    if org_id:
+        grp_res = await db.execute(
+            select(AgentGroupMember.group_id).where(AgentGroupMember.user_id == user.user_id)
+        )
+        for (gid,) in grp_res.all():
+            db.add(AgentGroupAssignment(group_id=gid, agent_id=agent.agent_id))
+
     await db.commit()
     await db.refresh(agent)
     return agent
@@ -64,11 +71,10 @@ async def list_agents(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    org_id = await get_user_org_id(user, db)
-    if org_id:
-        stmt = select(Agent).where(Agent.org_id == org_id).order_by(Agent.created_at.desc())
-    else:
-        stmt = select(Agent).where(Agent.owner_id == user.user_id).order_by(Agent.created_at.desc())
+    allowed_ids = await get_user_agent_ids(user, db)
+    if not allowed_ids:
+        return []
+    stmt = select(Agent).where(Agent.agent_id.in_(allowed_ids)).order_by(Agent.created_at.desc())
     if department:
         stmt = stmt.where(Agent.department == department)
     if status:
@@ -90,7 +96,7 @@ async def get_agent(
 async def update_agent(
     agent_id: str,
     data: AgentUpdate,
-    user: User = Depends(require_role(UserRole.ADMIN, UserRole.OPERATOR)),
+    user: User = Depends(require_operator_access),
     db: AsyncSession = Depends(get_db),
 ):
     agent = await _get_user_agent(agent_id, user, db)
@@ -108,7 +114,7 @@ async def update_agent(
 @router.delete("/{agent_id}")
 async def deactivate_agent(
     agent_id: str,
-    user: User = Depends(require_role(UserRole.ADMIN, UserRole.OPERATOR)),
+    user: User = Depends(require_operator_access),
     db: AsyncSession = Depends(get_db),
 ):
     agent = await _get_user_agent(agent_id, user, db)

@@ -1,14 +1,14 @@
 """Agent Control Router — Kill switch, pause, unlock (auth-protected, user-scoped)."""
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
+import os
 from sqlalchemy.ext.asyncio import AsyncSession
 from pydantic import BaseModel
 from database import get_db
 from models import Agent, AgentStatus, Violation, RiskLevel, User, UserRole
 from engines.alert_engine import dispatch_alert
 from models import AlertType
-from auth import get_current_user, require_role
-from routers.user_scope import get_user_org_id
+from routers.user_scope import get_user_agent_ids, require_operator_access
 
 router = APIRouter(prefix="/api/agents", tags=["agent-control"])
 
@@ -27,16 +27,14 @@ class ControlResponse(BaseModel):
 
 
 async def _get_user_agent(agent_id: str, user: User, db: AsyncSession) -> Agent:
-    """Fetch an agent and verify it belongs to the current user's org."""
+    """Fetch an agent and verify it belongs to the current user's scope."""
     agent = await db.get(Agent, agent_id)
     if not agent:
-        raise HTTPException(404, f"Agent not found")
-    org_id = await get_user_org_id(user, db)
-    if org_id and agent.org_id == org_id:
+        raise HTTPException(404, "Agent not found")
+    allowed_ids = await get_user_agent_ids(user, db)
+    if agent.agent_id in allowed_ids:
         return agent
-    if agent.owner_id == user.user_id:
-        return agent
-    raise HTTPException(404, f"Agent not found")
+    raise HTTPException(404, "Agent not found")
 
 
 # ── Kill Agent (Emergency Termination) ───────────────────────────────────
@@ -45,7 +43,7 @@ async def _get_user_agent(agent_id: str, user: User, db: AsyncSession) -> Agent:
 async def kill_agent(
     agent_id: str,
     body: ControlAction,
-    user: User = Depends(require_role(UserRole.ADMIN, UserRole.OPERATOR)),
+    user: User = Depends(require_operator_access),
     db: AsyncSession = Depends(get_db),
 ):
     agent = await _get_user_agent(agent_id, user, db)
@@ -63,7 +61,7 @@ async def kill_agent(
 
     await dispatch_alert(
         db, AlertType.INCIDENT, agent_id,
-        f"🚨 KILL SWITCH activated for {agent.agent_name}: {body.reason}",
+        f"KILL SWITCH activated for {agent.agent_name}: {body.reason}",
         RiskLevel.CRITICAL, "AGENT_KILLED",
         "Agent has been locked. Review incident and unlock manually.",
     )
@@ -83,7 +81,7 @@ async def kill_agent(
 async def pause_agent(
     agent_id: str,
     body: ControlAction,
-    user: User = Depends(require_role(UserRole.ADMIN, UserRole.OPERATOR)),
+    user: User = Depends(require_operator_access),
     db: AsyncSession = Depends(get_db),
 ):
     agent = await _get_user_agent(agent_id, user, db)
@@ -112,7 +110,7 @@ async def pause_agent(
 async def unlock_agent(
     agent_id: str,
     body: ControlAction,
-    user: User = Depends(require_role(UserRole.ADMIN, UserRole.OPERATOR)),
+    user: User = Depends(require_operator_access),
     db: AsyncSession = Depends(get_db),
 ):
     agent = await _get_user_agent(agent_id, user, db)
@@ -146,7 +144,7 @@ class RevokeToolRequest(BaseModel):
 async def revoke_tool(
     agent_id: str,
     body: RevokeToolRequest,
-    user: User = Depends(require_role(UserRole.ADMIN, UserRole.OPERATOR)),
+    user: User = Depends(require_operator_access),
     db: AsyncSession = Depends(get_db),
 ):
     agent = await _get_user_agent(agent_id, user, db)
@@ -174,7 +172,7 @@ async def revoke_tool(
         raise HTTPException(400, f"Tool '{body.tool}' not in agent's allowed tools")
 
 
-# ── Agent Status Check (for SDK heartbeat — no auth required) ────────────
+# ── Agent Status Check (for SDK heartbeat) ───────────────────────────────
 
 class AgentStatusResponse(BaseModel):
     agent_id: str
@@ -184,11 +182,33 @@ class AgentStatusResponse(BaseModel):
 
 
 @router.get("/{agent_id}/status", response_model=AgentStatusResponse)
-async def check_agent_status(agent_id: str, db: AsyncSession = Depends(get_db)):
-    """SDK heartbeat — check if agent should continue, pause, or die. No auth (SDK endpoint)."""
+async def check_agent_status(
+    agent_id: str,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
+    """SDK heartbeat — check if agent should continue, pause, or die."""
+    from routers.api_keys import resolve_sdk_org_id
+    sdk_org_id = await resolve_sdk_org_id(request, db)
+    is_prod = os.getenv("ENV", os.getenv("RAILWAY_ENVIRONMENT", "development")).lower() in ("production", "prod")
+    if not sdk_org_id and (is_prod or os.getenv("REQUIRE_SDK_AUTH", "").lower() == "true"):
+        # Also allow JWT Bearer token if present
+        auth_hdr = request.headers.get("authorization", "").strip()
+        if not auth_hdr.lower().startswith("bearer "):
+            raise HTTPException(status_code=401, detail="API key required for SDK heartbeat")
+        from auth import decode_token
+        try:
+            payload = decode_token(auth_hdr[7:].strip())
+            if payload.get("type") != "access":
+                raise HTTPException(status_code=401, detail="Invalid token")
+        except Exception:
+            raise HTTPException(status_code=401, detail="Invalid credentials")
+
     agent = await db.get(Agent, agent_id)
     if not agent:
         raise HTTPException(404, f"Agent '{agent_id}' not found")
+    if sdk_org_id and sdk_org_id != "__legacy__" and agent.org_id and agent.org_id != sdk_org_id:
+        raise HTTPException(403, "API key does not have access to this agent")
 
     return AgentStatusResponse(
         agent_id=agent_id,

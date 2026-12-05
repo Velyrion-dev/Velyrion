@@ -4,8 +4,9 @@ import Sidebar from "./Sidebar";
 import { ToastProvider } from "./ToastProvider";
 import { useAuth } from "@/lib/auth";
 import { useState, useEffect } from "react";
+import { Menu, X } from "lucide-react";
 
-const PUBLIC_PATHS = ["/", "/login", "/signup", "/forgot-password"];
+const PUBLIC_PATHS = ["/", "/login", "/signup", "/forgot-password", "/reset-password"];
 
 export default function ConditionalLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
@@ -64,7 +65,7 @@ export default function ConditionalLayout({ children }: { children: React.ReactN
         onClick={() => setSidebarOpen(!sidebarOpen)}
         aria-label="Toggle menu"
       >
-        {sidebarOpen ? "" : ""}
+        {sidebarOpen ? <X size={18} /> : <Menu size={18} />}
       </button>
       <div className={sidebarOpen ? "sidebar-overlay active" : "sidebar-overlay"} onClick={() => setSidebarOpen(false)} />
       <Sidebar className={sidebarOpen ? "open" : ""} />

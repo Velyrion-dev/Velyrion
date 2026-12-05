@@ -18,6 +18,7 @@ interface UserData {
   email_verified: boolean;
   created_at: string;
   org: OrgData | null;
+  preferences?: Record<string, unknown>;
 }
 
 interface AuthContextType {
@@ -218,17 +219,25 @@ export function getAccessToken(): string | null {
 /** RBAC permission helpers */
 export function usePermissions() {
   const { user } = useAuth();
-  const role = user?.role || "VIEWER";
+  const orgRole = user?.org?.role;
+  const platformRole = user?.role || "VIEWER";
+  const effectiveRole = orgRole === "SUPER_ADMIN" ? "ADMIN" : (orgRole || platformRole);
+
   return {
-    isAdmin: role === "ADMIN",
-    isOperator: role === "OPERATOR",
-    isViewer: role === "VIEWER",
-    canKillAgents: role === "ADMIN",
-    canManagePolicies: role === "ADMIN",
-    canManageWebhooks: role === "ADMIN",
-    canApprove: role === "ADMIN" || role === "OPERATOR",
-    canRegisterAgents: role === "ADMIN" || role === "OPERATOR",
-    canExportReports: role === "ADMIN" || role === "OPERATOR",
-    role,
+    isPlatformAdmin: platformRole === "ADMIN",
+    isAdmin: effectiveRole === "ADMIN",
+    isOperator: effectiveRole === "OPERATOR",
+    isViewer: effectiveRole === "VIEWER",
+    canKillAgents: effectiveRole === "ADMIN",
+    canManagePolicies: effectiveRole === "ADMIN",
+    canConfigurePolicies: effectiveRole === "ADMIN" || effectiveRole === "OPERATOR",
+    canManageWebhooks: effectiveRole === "ADMIN",
+    canManageAgents: effectiveRole === "ADMIN" || effectiveRole === "OPERATOR",
+    canResolveIncidents: effectiveRole === "ADMIN" || effectiveRole === "OPERATOR",
+    canApprove: effectiveRole === "ADMIN" || effectiveRole === "OPERATOR",
+    canRegisterAgents: effectiveRole === "ADMIN" || effectiveRole === "OPERATOR",
+    canExportReports: effectiveRole === "ADMIN" || effectiveRole === "OPERATOR",
+    role: effectiveRole,
+    orgRole: orgRole || effectiveRole,
   };
 }

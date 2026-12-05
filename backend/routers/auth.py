@@ -56,6 +56,7 @@ class ResetPasswordRequest(BaseModel):
 class UpdateProfileRequest(BaseModel):
     name: str | None = None
     avatar_url: str | None = None
+    preferences: dict | None = None
 
 
 class AuthResponse(BaseModel):
@@ -87,12 +88,8 @@ async def _user_to_dict(user: User, db: AsyncSession = None) -> dict:
         "org": None,
     }
     if db:
-        # Fetch org membership
-        from sqlalchemy import select as sa_select
-        result = await db.execute(
-            sa_select(OrgMembership).where(OrgMembership.user_id == user.user_id)
-        )
-        membership = result.scalars().first()
+        from routers.user_scope import get_user_membership
+        membership = await get_user_membership(user, db)
         if membership:
             org = await db.get(Organization, membership.org_id)
             if org:
@@ -103,6 +100,7 @@ async def _user_to_dict(user: User, db: AsyncSession = None) -> dict:
                     "plan": org.plan,
                     "role": membership.role.value if hasattr(membership.role, "value") else str(membership.role),
                 }
+    data["preferences"] = user.preferences or {}
     return data
 
 
@@ -388,11 +386,15 @@ async def update_profile(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """Update user profile (name, avatar)."""
+    """Update user profile (name, avatar, preferences)."""
     if req.name is not None:
         user.name = req.name.strip()
     if req.avatar_url is not None:
         user.avatar_url = req.avatar_url
+    if req.preferences is not None:
+        merged = dict(user.preferences or {})
+        merged.update(req.preferences)
+        user.preferences = merged
     await db.commit()
     return await _user_to_dict(user, db)
 
@@ -401,19 +403,28 @@ async def update_profile(
 
 @router.post("/forgot-password")
 async def forgot_password(req: ForgotPasswordRequest, db: AsyncSession = Depends(get_db)):
-    """Send a password reset token (logged to console for dev, email in prod)."""
+    """Generate password reset token and dispatch email if SMTP is configured."""
+    import asyncio
+    import os
     result = await db.execute(select(User).where(User.email == req.email.lower()))
     user = result.scalar_one_or_none()
 
     if user and user.password_hash:
-        # Create a short-lived reset token
         from auth import create_access_token
-        reset_token = create_access_token(user.user_id, user.email, "reset", user.name)
-        # In production: send via email. For dev: log that a token was generated (NOT the token itself).
-        logger.info(f"Password reset token generated for {user.email}")
-        # TODO: Send reset_token via email service
+        from engines.alert_engine import send_smtp_email_sync
 
-    # Always return success to prevent email enumeration
+        reset_token = create_access_token(user.user_id, user.email, "reset", user.name)
+        frontend_url = os.getenv("FRONTEND_URL", "https://velyrion.com").rstrip("/")
+        reset_link = f"{frontend_url}/reset-password?token={reset_token}"
+
+        sent = await asyncio.to_thread(
+            send_smtp_email_sync,
+            user.email,
+            "Reset your VELYRION password",
+            f"Hello {user.name},\n\nUse the link below within 15 minutes to reset your password:\n{reset_link}\n\nIf you did not request this, you can safely ignore this email.",
+        )
+        logger.info(f"Password reset token generated for {user.email} (email_sent={sent})")
+
     return {"message": "If that email exists, a reset link has been sent."}
 
 

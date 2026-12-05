@@ -69,8 +69,9 @@ async def get_agent_replay(
     Shows every action in chronological order with full details.
     """
     try:
+        agent_ids = await get_user_agent_ids(user, db)
         agent = await db.get(Agent, agent_id)
-        if not agent or agent.owner_id != user.user_id:
+        if not agent or agent.agent_id not in agent_ids:
             raise HTTPException(404, f"Agent '{agent_id}' not found")
 
         # Get all events for this agent
@@ -173,13 +174,15 @@ async def get_agent_replay(
 async def compare_agents(
     agent_a: str,
     agent_b: str,
+    user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """Compare two agents' behavior side-by-side."""
+    """Compare two agents' behavior side-by-side within the user's scope."""
+    allowed_ids = await get_user_agent_ids(user, db)
     stats = {}
     for aid in [agent_a, agent_b]:
         agent = await db.get(Agent, aid)
-        if not agent:
+        if not agent or agent.agent_id not in allowed_ids:
             raise HTTPException(404, f"Agent '{aid}' not found")
 
         stmt = select(AuditLog).where(AuditLog.agent_id == aid)
@@ -188,16 +191,17 @@ async def compare_agents(
 
         v_stmt = select(func.count(Violation.violation_id)).where(Violation.agent_id == aid)
         v_count = (await db.execute(v_stmt)).scalar() or 0
+        health_score = max(0, min(100, 100 - v_count * 5))
 
         stats[aid] = {
             "agent_name": agent.agent_name,
-            "status": agent.status.value,
+            "status": agent.status.value if hasattr(agent.status, "value") else str(agent.status),
             "total_events": len(events),
             "total_tokens": sum(e.token_cost for e in events),
             "total_cost_usd": round(sum(e.compute_cost_usd for e in events), 4),
             "avg_confidence": round(sum(e.confidence_score for e in events) / max(len(events), 1), 3),
             "violations": v_count,
-            "health_score": agent.health_score,
+            "health_score": health_score,
         }
 
     return {"comparison": stats}

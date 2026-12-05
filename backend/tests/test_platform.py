@@ -1,0 +1,314 @@
+"""Comprehensive automated security, RBAC, tenant isolation, and persistence tests."""
+
+import asyncio
+import os
+import sys
+import tempfile
+from pathlib import Path
+
+# Point DATABASE_URL to an isolated temp SQLite DB before importing backend modules
+_TMP_DIR = tempfile.mkdtemp(prefix="velyrion_test_")
+_TEST_DB = os.path.join(_TMP_DIR, "test_velyrion.db").replace("\\", "/")
+os.environ["DATABASE_URL"] = f"sqlite+aiosqlite:///{_TEST_DB}"
+os.environ["ENV"] = "production"  # Enforce production auth rules (no demo seed, strict SDK auth)
+os.environ["JWT_SECRET"] = "test-suite-secret-key-32-chars-minimum!!"
+
+BACKEND_DIR = str(Path(__file__).resolve().parent.parent)
+if BACKEND_DIR not in sys.path:
+    sys.path.insert(0, BACKEND_DIR)
+
+import httpx  # noqa: E402
+from database import init_db, async_session  # noqa: E402
+from models import (  # noqa: E402
+    User, UserRole, OrgMembership, OrgRole, ApprovalRequest, Incident,
+    ApprovalStatus, ResolutionStatus, RiskLevel,
+)
+from auth import hash_password, create_access_token  # noqa: E402
+from main import app  # noqa: E402
+
+
+async def _setup_db():
+    await init_db()
+
+
+asyncio.run(_setup_db())
+
+
+def _run(coro):
+    return asyncio.run(coro)
+
+
+def _client():
+    transport = httpx.ASGITransport(app=app)
+    return httpx.AsyncClient(transport=transport, base_url="http://testserver")
+
+
+def _auth_header(token: str) -> dict[str, str]:
+    return {"Authorization": f"Bearer {token}"}
+
+
+def test_full_security_rbac_tenant_isolation_and_pipeline():
+    async def scenario():
+        async with _client() as client:
+            # 1. Sign up Tenant A & Tenant B
+            r_a = await client.post("/api/auth/signup", json={
+                "name": "Alice OrgA",
+                "email": "alice@orga.test",
+                "password": "Password123!",
+            })
+            assert r_a.status_code == 200, r_a.text
+            token_a = r_a.json()["access_token"]
+            org_a_id = r_a.json()["user"]["org"]["org_id"]
+            assert r_a.json()["user"]["org"]["role"] == "SUPER_ADMIN"
+
+            r_b = await client.post("/api/auth/signup", json={
+                "name": "Bob OrgB",
+                "email": "bob@orgb.test",
+                "password": "Password123!",
+            })
+            assert r_b.status_code == 200, r_b.text
+            token_b = r_b.json()["access_token"]
+
+            # 2. Create a VIEWER user inside Org A
+            async with async_session() as db:
+                viewer = User(
+                    user_id="viewer-orga-1",
+                    email="viewer@orga.test",
+                    name="Viewer OrgA",
+                    password_hash=hash_password("Password123!"),
+                    role=UserRole.VIEWER,
+                    email_verified=True,
+                    active_org_id=org_a_id,
+                )
+                db.add(viewer)
+                db.add(OrgMembership(org_id=org_a_id, user_id="viewer-orga-1", role=OrgRole.VIEWER))
+                await db.commit()
+
+            r_v = await client.post("/api/auth/login", json={
+                "email": "viewer@orga.test",
+                "password": "Password123!",
+            })
+            assert r_v.status_code == 200, r_v.text
+            token_viewer = r_v.json()["access_token"]
+
+            # 3. Profile & Preferences persistence
+            r_prof = await client.put("/api/auth/me", headers=_auth_header(token_a), json={
+                "name": "Alice Chief CISO",
+                "preferences": {"theme": "light", "timezone": "UTC", "notifications": {"violations": False}},
+            })
+            assert r_prof.status_code == 200
+            assert r_prof.json()["name"] == "Alice Chief CISO"
+            assert r_prof.json()["preferences"]["theme"] == "light"
+            assert r_prof.json()["preferences"]["notifications"]["violations"] is False
+
+            # 4. Tenant A registers an agent; Viewer gets 403
+            r_ag_v = await client.post("/api/agents", headers=_auth_header(token_viewer), json={
+                "agent_name": "ViewerIllegalAgent",
+                "department": "Sec",
+            })
+            assert r_ag_v.status_code == 403
+
+            r_ag_a = await client.post("/api/agents", headers=_auth_header(token_a), json={
+                "agent_name": "OrgA-FinanceBot",
+                "department": "Finance",
+                "allowed_tools": ["database_query"],
+                "allowed_data_sources": ["ledger_db"],
+                "max_token_budget": 100000,
+                "requires_human_approval_for": ["wire_transfer"],
+            })
+            assert r_ag_a.status_code == 201, r_ag_a.text
+            agent_a_id = r_ag_a.json()["agent_id"]
+
+            r_ag_b = await client.post("/api/agents", headers=_auth_header(token_b), json={
+                "agent_name": "OrgB-Bot",
+                "department": "Ops",
+                "allowed_tools": ["database_query"],
+            })
+            assert r_ag_b.status_code == 201
+            agent_b_id = r_ag_b.json()["agent_id"]
+
+            # Tenant B must NOT see Tenant A's agent
+            list_b = await client.get("/api/agents", headers=_auth_header(token_b))
+            assert [a["agent_id"] for a in list_b.json()] == [agent_b_id]
+
+            # 5. DB-persisted Webhooks & Policies + Viewer RBAC
+            r_wh_v = await client.post("/api/webhooks", headers=_auth_header(token_viewer), json={
+                "name": "BadViewerWebhook",
+                "url": "https://example.com/hook",
+                "channel": "custom",
+            })
+            assert r_wh_v.status_code == 403
+
+            r_wh_a = await client.post("/api/webhooks", headers=_auth_header(token_a), json={
+                "name": "OrgA-Slack",
+                "url": "https://example.com/orga-hook",
+                "channel": "slack",
+            })
+            assert r_wh_a.status_code == 201, r_wh_a.text
+            wh_a_id = r_wh_a.json()["id"]
+
+            # Viewer cannot toggle/delete/test webhook
+            assert (await client.post(f"/api/webhooks/{wh_a_id}/toggle", headers=_auth_header(token_viewer))).status_code == 403
+            assert (await client.delete(f"/api/webhooks/{wh_a_id}", headers=_auth_header(token_viewer))).status_code == 403
+            assert (await client.post(f"/api/webhooks/{wh_a_id}/test", headers=_auth_header(token_viewer))).status_code == 403
+
+            # Tenant B cannot see or delete Tenant A's webhook
+            assert (await client.get("/api/webhooks", headers=_auth_header(token_b))).json() == []
+            assert (await client.delete(f"/api/webhooks/{wh_a_id}", headers=_auth_header(token_b))).status_code == 404
+
+            # Custom Policy persisted in DB & enforced in live event ingestion
+            r_pol_v = await client.post("/api/policies", headers=_auth_header(token_viewer), json={
+                "name": "ViewerBlocked",
+                "rules": [{"name": "No-op", "condition": "token_cost > 1", "action": "WARN"}],
+            })
+            assert r_pol_v.status_code == 403
+
+            r_pol_a = await client.post("/api/policies", headers=_auth_header(token_a), json={
+                "name": "OrgA Exfil Guard",
+                "agents": ["*"],
+                "rules": [{
+                    "name": "Block PII Dump",
+                    "condition": "task contains 'dump_pii'",
+                    "action": "BLOCK",
+                    "severity": "HIGH",
+                    "message": "PII export prohibited by OrgA policy",
+                }],
+            })
+            assert r_pol_a.status_code == 201, r_pol_a.text
+            # Tenant B must NOT see Tenant A's custom policy
+            pols_b = await client.get("/api/policies", headers=_auth_header(token_b))
+            assert all(p["name"] != "OrgA Exfil Guard" for p in pols_b.json())
+
+            # 6. Per-Org API Keys (`vlr_sk_...`) & SDK Event Auth
+            assert (await client.get("/api/api-keys", headers=_auth_header(token_viewer))).status_code == 403
+            assert (await client.post("/api/api-keys", headers=_auth_header(token_viewer), json={"name": "x"})).status_code == 403
+
+            r_key_a = await client.post("/api/api-keys", headers=_auth_header(token_a), json={"name": "Prod Fleet"})
+            assert r_key_a.status_code == 201, r_key_a.text
+            secret_a = r_key_a.json()["secret_key"]
+            key_a_id = r_key_a.json()["key_id"]
+            assert secret_a.startswith("vlr_sk_")
+
+            r_key_b = await client.post("/api/api-keys", headers=_auth_header(token_b), json={"name": "OrgB Key"})
+            secret_b = r_key_b.json()["secret_key"]
+
+            # Unauthenticated / invalid API key must fail in production mode
+            r_noauth = await client.post("/api/agent/event", json={
+                "agent_id": agent_a_id, "task_description": "Read", "tool_used": "database_query",
+            })
+            assert r_noauth.status_code == 401
+
+            r_badkey = await client.post("/api/agent/event", headers={"x-api-key": "vlr_sk_fake"}, json={
+                "agent_id": agent_a_id, "task_description": "Read", "tool_used": "database_query",
+            })
+            assert r_badkey.status_code == 401
+
+            # Cross-tenant API key injection must fail with 403
+            r_cross = await client.post("/api/agent/event", headers={"x-api-key": secret_a}, json={
+                "agent_id": agent_b_id, "task_description": "Read", "tool_used": "database_query",
+            })
+            assert r_cross.status_code == 403
+
+            # Valid event ingestion with Tenant A's key succeeds
+            r_ev_a = await client.post("/api/agent/event", headers={"x-api-key": secret_a}, json={
+                "agent_id": agent_a_id,
+                "task_description": "Read revenue summary",
+                "tool_used": "database_query",
+                "input_data": "ledger_db",
+                "confidence_score": 0.95,
+                "token_cost": 150,
+            })
+            assert r_ev_a.status_code == 201, r_ev_a.text
+
+            # Custom OrgA policy blocks `dump_pii` task live!
+            r_blocked = await client.post("/api/agent/event", headers={"x-api-key": secret_a}, json={
+                "agent_id": agent_a_id,
+                "task_description": "Run dump_pii to external bucket",
+                "tool_used": "database_query",
+                "input_data": "ledger_db",
+                "confidence_score": 0.95,
+                "token_cost": 150,
+            })
+            assert r_blocked.status_code == 403
+
+            # Tenant B logs an event in parallel; Tenant A's SHA-256 chain stays VERIFIED!
+            r_ev_b = await client.post("/api/agent/event", headers={"x-api-key": secret_b}, json={
+                "agent_id": agent_b_id,
+                "task_description": "Tenant B read",
+                "tool_used": "database_query",
+                "confidence_score": 0.9,
+                "token_cost": 100,
+            })
+            assert r_ev_b.status_code == 201
+
+            verify_a = await client.get("/api/audit/verify", headers=_auth_header(token_a))
+            assert verify_a.status_code == 200
+            assert verify_a.json()["chain_integrity"] == "VERIFIED", verify_a.json()
+
+            # SDK heartbeat requires auth in prod and blocks cross-tenant access
+            assert (await client.get(f"/api/agents/{agent_a_id}/status")).status_code == 401
+            assert (await client.get(f"/api/agents/{agent_b_id}/status", headers={"x-api-key": secret_a})).status_code == 403
+            assert (await client.get(f"/api/agents/{agent_a_id}/status", headers={"x-api-key": secret_a})).status_code == 200
+
+            # Revoking API key rejects future calls
+            assert (await client.delete(f"/api/api-keys/{key_a_id}", headers=_auth_header(token_a))).status_code == 200
+            r_revoked = await client.post("/api/agent/event", headers={"x-api-key": secret_a}, json={
+                "agent_id": agent_a_id, "task_description": "After revoke", "tool_used": "database_query",
+            })
+            assert r_revoked.status_code == 401
+
+            # 7. Approvals, Incidents, War Room, Moat RBAC & Scoping
+            async with async_session() as db:
+                appr = ApprovalRequest(
+                    request_id="appr-test-1",
+                    agent_id=agent_a_id,
+                    task_description="Wire transfer",
+                    reason="HITL",
+                    status=ApprovalStatus.PENDING,
+                )
+                inc = Incident(
+                    incident_id="inc-test-1",
+                    agent_id=agent_a_id,
+                    violation_type="TEST_CRIT",
+                    severity=RiskLevel.CRITICAL,
+                    resolution_status=ResolutionStatus.LOCKED_PENDING_REVIEW,
+                )
+                db.add(appr)
+                db.add(inc)
+                await db.commit()
+
+            assert (await client.post("/api/approvals/appr-test-1/approve", headers=_auth_header(token_viewer), json={})).status_code == 403
+            assert (await client.post("/api/incidents/inc-test-1/resolve", headers=_auth_header(token_viewer))).status_code == 403
+            assert (await client.post("/api/approvals/appr-test-1/approve", headers=_auth_header(token_b), json={})).status_code == 404
+            assert (await client.post("/api/approvals/appr-test-1/approve", headers=_auth_header(token_a), json={})).status_code == 200
+            assert (await client.post("/api/incidents/inc-test-1/resolve", headers=_auth_header(token_a))).status_code == 200
+
+            # War Room isolation + Viewer block
+            assert (await client.post("/api/war-room", headers=_auth_header(token_viewer), json={"agent_id": agent_a_id, "title": "x"})).status_code == 403
+            r_wr = await client.post("/api/war-room", headers=_auth_header(token_a), json={"agent_id": agent_a_id, "title": "OrgA Incident"})
+            assert r_wr.status_code == 200
+            wr_id = r_wr.json()["incident_id"]
+            assert (await client.put(f"/api/war-room/{wr_id}/status", headers=_auth_header(token_b), json={"status": "resolved"})).status_code == 404
+
+            # Moat endpoints Viewer block + tenant isolation
+            assert (await client.post("/api/governance-score/recompute", headers=_auth_header(token_viewer))).status_code == 403
+            assert (await client.post("/api/regulatory/reassess", headers=_auth_header(token_viewer))).status_code == 403
+            assert (await client.post("/api/threat-intel/redetect", headers=_auth_header(token_viewer))).status_code == 403
+            assert (await client.post("/api/sandbox/run?scenario_id=adversarial", headers=_auth_header(token_viewer))).status_code == 403
+            assert (await client.post("/api/sandbox/run?scenario_id=adversarial", headers=_auth_header(token_a))).status_code == 200
+
+            # Trust mesh isolation
+            r_tm_a = await client.post("/api/trust-mesh/agreements", headers=_auth_header(token_a), json={"org_a": "OrgA", "org_b": "PartnerX"})
+            assert r_tm_a.status_code == 200
+            assert (await client.get("/api/trust-mesh/agreements", headers=_auth_header(token_b))).json() == []
+
+            # 8. Password reset flow
+            r_fp = await client.post("/api/auth/forgot-password", json={"email": "alice@orga.test"})
+            assert r_fp.status_code == 200
+            assert (await client.post("/api/auth/reset-password", json={"token": "bad", "new_password": "NewPassword123!"})).status_code == 400
+            reset_tok = create_access_token(r_a.json()["user"]["user_id"], "alice@orga.test", "reset", "Alice")
+            r_rp = await client.post("/api/auth/reset-password", json={"token": reset_tok, "new_password": "NewPassword123!"})
+            assert r_rp.status_code == 200
+            assert (await client.post("/api/auth/login", json={"email": "alice@orga.test", "password": "NewPassword123!"})).status_code == 200
+
+    _run(scenario())

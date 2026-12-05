@@ -6,7 +6,7 @@ from sqlalchemy import select, func, delete
 from database import get_db
 from models import Agent, Violation, AuditLog, GovernanceScore, User
 from auth import get_current_user
-from routers.user_scope import get_user_agent_ids
+from routers.user_scope import get_user_agent_ids, require_operator_access
 from datetime import datetime
 
 router = APIRouter(prefix="/api/governance-score", tags=["governance-score"])
@@ -23,12 +23,16 @@ def _grade(score: int) -> str:
     return "F"
 
 
-async def compute_scores(db: AsyncSession):
-    """Recompute governance scores for all agents from real data."""
-    agents = (await db.execute(select(Agent))).scalars().all()
-
-    # Clear old scores
-    await db.execute(delete(GovernanceScore))
+async def compute_scores(db: AsyncSession, target_agent_ids: list[str] | None = None):
+    """Recompute governance scores for target agents (or all if None) from real data."""
+    if target_agent_ids is not None:
+        if not target_agent_ids:
+            return []
+        agents = (await db.execute(select(Agent).where(Agent.agent_id.in_(target_agent_ids)))).scalars().all()
+        await db.execute(delete(GovernanceScore).where(GovernanceScore.agent_id.in_(target_agent_ids)))
+    else:
+        agents = (await db.execute(select(Agent))).scalars().all()
+        await db.execute(delete(GovernanceScore))
 
     scores = []
     for agent in agents:
@@ -96,20 +100,18 @@ async def list_scores(
     )
     scores = result.scalars().all()
     if not scores:
-        scores = await compute_scores(db)
-        # Re-filter for this user's agents
-        scores = [s for s in scores if s.agent_id in agent_ids]
+        scores = await compute_scores(db, agent_ids)
     return [
         {
             "score_id": s.score_id, "agent_id": s.agent_id, "overall_score": s.overall_score,
             "grade": s.grade, "certified": s.certified,
             "dimensions": [
-                {"name": "Compliance", "icon": "🛡️", "score": s.compliance_score, "weight": 0.25, "description": "Policy adherence & violation rate", "color": "#3b82f6"},
-                {"name": "Cost Efficiency", "icon": "💰", "score": s.cost_efficiency_score, "weight": 0.15, "description": "Cost per action optimization", "color": "#10b981"},
-                {"name": "Budget Discipline", "icon": "📊", "score": s.budget_discipline_score, "weight": 0.15, "description": "Token budget utilization", "color": "#8b5cf6"},
-                {"name": "Reliability", "icon": "❤️", "score": s.reliability_score, "weight": 0.20, "description": "Health score & uptime", "color": "#f59e0b"},
-                {"name": "Risk Profile", "icon": "⚡", "score": s.risk_profile_score, "weight": 0.15, "description": "Severity of past violations", "color": "#ef4444"},
-                {"name": "Proven Track Record", "icon": "📈", "score": s.track_record_score, "weight": 0.10, "description": "Volume of governed actions", "color": "#06b6d4"},
+                {"name": "Compliance", "icon": "shield", "score": s.compliance_score, "weight": 0.25, "description": "Policy adherence & violation rate", "color": "#3b82f6"},
+                {"name": "Cost Efficiency", "icon": "dollar", "score": s.cost_efficiency_score, "weight": 0.15, "description": "Cost per action optimization", "color": "#10b981"},
+                {"name": "Budget Discipline", "icon": "zap", "score": s.budget_discipline_score, "weight": 0.15, "description": "Token budget utilization", "color": "#8b5cf6"},
+                {"name": "Reliability", "icon": "activity", "score": s.reliability_score, "weight": 0.20, "description": "Health score & uptime", "color": "#f59e0b"},
+                {"name": "Risk Profile", "icon": "alert", "score": s.risk_profile_score, "weight": 0.15, "description": "Severity of past violations", "color": "#ef4444"},
+                {"name": "Proven Track Record", "icon": "trending", "score": s.track_record_score, "weight": 0.10, "description": "Volume of governed actions", "color": "#06b6d4"},
             ],
             "computed_at": str(s.computed_at),
         }
@@ -119,10 +121,9 @@ async def list_scores(
 
 @router.post("/recompute")
 async def recompute_scores(
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_operator_access),
     db: AsyncSession = Depends(get_db),
 ):
-    scores = await compute_scores(db)
     agent_ids = await get_user_agent_ids(user, db)
-    user_scores = [s for s in scores if s.agent_id in agent_ids]
-    return {"recomputed": len(user_scores)}
+    scores = await compute_scores(db, agent_ids)
+    return {"recomputed": len(scores)}

@@ -8,7 +8,7 @@ from models import WarRoomIncident, Violation, Agent, User
 from pydantic import BaseModel
 from datetime import datetime
 from auth import get_current_user
-from routers.user_scope import get_user_agent_ids
+from routers.user_scope import get_user_agent_ids, require_operator_access
 
 router = APIRouter(prefix="/api/war-room", tags=["war-room"])
 
@@ -53,13 +53,16 @@ async def list_incidents(status: str | None = None, user: User = Depends(get_cur
 
 
 @router.post("")
-async def create_incident(data: IncidentCreate, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+async def create_incident(data: IncidentCreate, user: User = Depends(require_operator_access), db: AsyncSession = Depends(get_db)):
+    agent_ids = await get_user_agent_ids(user, db)
+    if data.agent_id not in agent_ids:
+        raise HTTPException(404, "Agent not found")
     now = datetime.utcnow().isoformat()
     incident = WarRoomIncident(
         violation_id=data.violation_id, agent_id=data.agent_id,
         title=data.title, severity=data.severity, assignee=data.assignee,
         timeline=[
-            {"time": now, "action": "Incident created", "actor": "System"},
+            {"time": now, "action": "Incident created", "actor": user.email},
             {"time": now, "action": f"Assigned to {data.assignee}", "actor": "Auto-Router"},
         ],
     )
@@ -69,39 +72,48 @@ async def create_incident(data: IncidentCreate, user: User = Depends(get_current
 
 
 @router.put("/{incident_id}/status")
-async def update_status(incident_id: str, data: StatusUpdate, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+async def update_status(incident_id: str, data: StatusUpdate, user: User = Depends(require_operator_access), db: AsyncSession = Depends(get_db)):
+    agent_ids = await get_user_agent_ids(user, db)
     incident = await db.get(WarRoomIncident, incident_id)
-    if not incident:
+    if not incident or incident.agent_id not in agent_ids:
         raise HTTPException(404, "Incident not found")
     incident.status = data.status
     timeline = list(incident.timeline)
-    timeline.append({"time": datetime.utcnow().isoformat(), "action": f"Status changed to {data.status}", "actor": "Operator"})
+    timeline.append({"time": datetime.utcnow().isoformat(), "action": f"Status changed to {data.status}", "actor": user.name or user.email})
     incident.timeline = timeline
     await db.commit()
     return {"status": incident.status}
 
 
 @router.post("/{incident_id}/notes")
-async def add_note(incident_id: str, data: NoteAdd, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+async def add_note(incident_id: str, data: NoteAdd, user: User = Depends(require_operator_access), db: AsyncSession = Depends(get_db)):
+    agent_ids = await get_user_agent_ids(user, db)
     incident = await db.get(WarRoomIncident, incident_id)
-    if not incident:
+    if not incident or incident.agent_id not in agent_ids:
         raise HTTPException(404, "Incident not found")
+    author = data.author if data.author and data.author != "Operator" else (user.name or user.email)
     notes = list(incident.notes)
-    notes.append({"content": data.content, "author": data.author, "time": datetime.utcnow().isoformat()})
+    notes.append({"content": data.content, "author": author, "time": datetime.utcnow().isoformat()})
     incident.notes = notes
     timeline = list(incident.timeline)
-    timeline.append({"time": datetime.utcnow().isoformat(), "action": f"Note: {data.content[:80]}", "actor": data.author})
+    timeline.append({"time": datetime.utcnow().isoformat(), "action": f"Note: {data.content[:80]}", "actor": author})
     incident.timeline = timeline
     await db.commit()
     return {"notes_count": len(notes)}
 
 
 @router.post("/auto-create")
-async def auto_create_from_violations(user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    """Create war room incidents from unresolved violations that don't have incidents yet."""
-    existing = (await db.execute(select(WarRoomIncident.violation_id))).scalars().all()
+async def auto_create_from_violations(user: User = Depends(require_operator_access), db: AsyncSession = Depends(get_db)):
+    """Create war room incidents from unresolved violations in the user's scope."""
+    agent_ids = await get_user_agent_ids(user, db)
+    if not agent_ids:
+        return {"created": 0}
+    existing = (await db.execute(select(WarRoomIncident.violation_id).where(WarRoomIncident.agent_id.in_(agent_ids)))).scalars().all()
     violations = (await db.execute(
-        select(Violation).where(Violation.resolved == False).order_by(Violation.timestamp.desc()).limit(20)
+        select(Violation)
+        .where(Violation.resolved == False, Violation.agent_id.in_(agent_ids))
+        .order_by(Violation.timestamp.desc())
+        .limit(20)
     )).scalars().all()
 
     created = 0

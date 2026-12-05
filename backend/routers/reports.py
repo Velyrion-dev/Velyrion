@@ -52,7 +52,9 @@ async def generate_compliance_report(
     human_interventions = hitl_result.scalar() or 0
 
     # Agent stats
-    agents_stmt = select(Agent).where(Agent.owner_id == user.user_id)
+    agents_stmt = select(Agent).where(Agent.agent_id.in_(user_agent_ids))
+    if agent_id:
+        agents_stmt = agents_stmt.where(Agent.agent_id == agent_id)
     if department:
         agents_stmt = agents_stmt.where(Agent.department == department)
     agents_result = await db.execute(agents_stmt)

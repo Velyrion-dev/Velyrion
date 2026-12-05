@@ -7,6 +7,7 @@ from database import get_db
 from models import TrustAgreement, CrossOrgEvent, User
 from pydantic import BaseModel
 from auth import get_current_user
+from routers.user_scope import get_user_org_id, require_operator_access
 
 router = APIRouter(prefix="/api/trust-mesh", tags=["trust-mesh"])
 
@@ -29,7 +30,14 @@ class CrossOrgEventCreate(BaseModel):
 
 @router.get("/agreements")
 async def list_agreements(user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    result = await db.execute(select(TrustAgreement).order_by(TrustAgreement.created_at.desc()))
+    org_id = await get_user_org_id(user, db)
+    if not org_id:
+        return []
+    result = await db.execute(
+        select(TrustAgreement)
+        .where(TrustAgreement.org_id == org_id)
+        .order_by(TrustAgreement.created_at.desc())
+    )
     agreements = result.scalars().all()
     return [
         {
@@ -43,8 +51,10 @@ async def list_agreements(user: User = Depends(get_current_user), db: AsyncSessi
 
 
 @router.post("/agreements")
-async def create_agreement(data: AgreementCreate, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+async def create_agreement(data: AgreementCreate, user: User = Depends(require_operator_access), db: AsyncSession = Depends(get_db)):
+    org_id = await get_user_org_id(user, db)
     agreement = TrustAgreement(
+        org_id=org_id,
         org_a=data.org_a, org_b=data.org_b, status="pending",
         agent_count=data.agent_count, shared_policies=data.shared_policies,
     )
@@ -54,9 +64,10 @@ async def create_agreement(data: AgreementCreate, user: User = Depends(get_curre
 
 
 @router.post("/agreements/{agreement_id}/activate")
-async def activate_agreement(agreement_id: str, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+async def activate_agreement(agreement_id: str, user: User = Depends(require_operator_access), db: AsyncSession = Depends(get_db)):
+    org_id = await get_user_org_id(user, db)
     agreement = await db.get(TrustAgreement, agreement_id)
-    if not agreement:
+    if not agreement or agreement.org_id != org_id:
         raise HTTPException(404, "Agreement not found")
     agreement.status = "active"
     await db.commit()
@@ -65,7 +76,15 @@ async def activate_agreement(agreement_id: str, user: User = Depends(get_current
 
 @router.get("/events")
 async def list_cross_org_events(limit: int = 50, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    result = await db.execute(select(CrossOrgEvent).order_by(CrossOrgEvent.timestamp.desc()).limit(limit))
+    org_id = await get_user_org_id(user, db)
+    if not org_id:
+        return []
+    result = await db.execute(
+        select(CrossOrgEvent)
+        .where(CrossOrgEvent.org_id == org_id)
+        .order_by(CrossOrgEvent.timestamp.desc())
+        .limit(limit)
+    )
     events = result.scalars().all()
     return [
         {
@@ -79,8 +98,10 @@ async def list_cross_org_events(limit: int = 50, user: User = Depends(get_curren
 
 
 @router.post("/events")
-async def log_cross_org_event(data: CrossOrgEventCreate, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+async def log_cross_org_event(data: CrossOrgEventCreate, user: User = Depends(require_operator_access), db: AsyncSession = Depends(get_db)):
+    org_id = await get_user_org_id(user, db)
     event = CrossOrgEvent(
+        org_id=org_id,
         from_org=data.from_org, from_agent=data.from_agent,
         to_org=data.to_org, to_agent=data.to_agent,
         action=data.action, status=data.status,

@@ -668,16 +668,16 @@ async def seed():
         ta_count = (await db.execute(select(func.count()).select_from(TrustAgreement))).scalar() or 0
         if ta_count == 0:
             agreements = [
-                TrustAgreement(org_a="Velyrion Inc.", org_b="Acme Corp", status="active", agent_count=4,
+                TrustAgreement(org_id="org-demo", org_a="Velyrion Inc.", org_b="Acme Corp", status="active", agent_count=4,
                     shared_policies=["Data Sharing", "Cost Limits", "Kill Switch"],
                     expires_at=_ts(-8760)),  # 1 year from now
-                TrustAgreement(org_a="Velyrion Inc.", org_b="TechFlow AI", status="active", agent_count=3,
+                TrustAgreement(org_id="org-demo", org_a="Velyrion Inc.", org_b="TechFlow AI", status="active", agent_count=3,
                     shared_policies=["Audit Trail", "Rate Limits"],
                     expires_at=_ts(-8760)),
-                TrustAgreement(org_a="Velyrion Inc.", org_b="DataSync Ltd", status="pending", agent_count=2,
+                TrustAgreement(org_id="org-demo", org_a="Velyrion Inc.", org_b="DataSync Ltd", status="pending", agent_count=2,
                     shared_policies=["Data Access", "Compliance"],
                     expires_at=_ts(-4380)),
-                TrustAgreement(org_a="Velyrion Inc.", org_b="FinanceBot Co", status="expired", agent_count=1,
+                TrustAgreement(org_id="org-demo", org_a="Velyrion Inc.", org_b="FinanceBot Co", status="expired", agent_count=1,
                     shared_policies=["Cost Limits"]),
             ]
             for a in agreements:
@@ -688,11 +688,11 @@ async def seed():
         coe_count = (await db.execute(select(func.count()).select_from(CrossOrgEvent))).scalar() or 0
         if coe_count == 0:
             cross_events = [
-                CrossOrgEvent(from_org="Velyrion", from_agent="DataSync Pro", to_org="Acme Corp", to_agent="Acme-Analyzer", action="Data query request", status="governed"),
-                CrossOrgEvent(from_org="TechFlow AI", from_agent="TF-Processor", to_org="Velyrion", to_agent="ReportGen AI", action="API call", status="governed"),
-                CrossOrgEvent(from_org="Unknown", from_agent="Rogue-Bot", to_org="Velyrion", to_agent="SecurityBot", action="Unauthorized access", status="blocked"),
-                CrossOrgEvent(from_org="DataSync Ltd", from_agent="DS-Crawler", to_org="Velyrion", to_agent="DataSync Pro", action="Bulk data request", status="pending"),
-                CrossOrgEvent(from_org="Velyrion", from_agent="ComplianceAI", to_org="Acme Corp", to_agent="Acme-Writer", action="Report generation", status="governed"),
+                CrossOrgEvent(org_id="org-demo", from_org="Velyrion", from_agent="DataSync Pro", to_org="Acme Corp", to_agent="Acme-Analyzer", action="Data query request", status="governed"),
+                CrossOrgEvent(org_id="org-demo", from_org="TechFlow AI", from_agent="TF-Processor", to_org="Velyrion", to_agent="ReportGen AI", action="API call", status="governed"),
+                CrossOrgEvent(org_id="org-demo", from_org="Unknown", from_agent="Rogue-Bot", to_org="Velyrion", to_agent="SecurityBot", action="Unauthorized access", status="blocked"),
+                CrossOrgEvent(org_id="org-demo", from_org="DataSync Ltd", from_agent="DS-Crawler", to_org="Velyrion", to_agent="DataSync Pro", action="Bulk data request", status="pending"),
+                CrossOrgEvent(org_id="org-demo", from_org="Velyrion", from_agent="ComplianceAI", to_org="Acme Corp", to_agent="Acme-Writer", action="Report generation", status="governed"),
             ]
             for e in cross_events:
                 db.add(e)
@@ -718,11 +718,11 @@ async def seed():
         iap_count = (await db.execute(select(func.count()).select_from(InterAgentPolicy))).scalar() or 0
         if iap_count == 0:
             policies = [
-                InterAgentPolicy(name="Tool Sharing", rule="Agents may NOT share tools across permission boundaries", enforcement="enforced"),
-                InterAgentPolicy(name="Data Relay", rule="Data passed between agents must match both agents' access levels", enforcement="enforced"),
-                InterAgentPolicy(name="Budget Transfer", rule="Token budget transfers require human approval", enforcement="enforced"),
-                InterAgentPolicy(name="Task Delegation", rule="Agents may delegate within same department only", enforcement="enforced"),
-                InterAgentPolicy(name="Result Aggregation", rule="Multi-agent results must be validated before output", enforcement="monitoring"),
+                InterAgentPolicy(org_id="org-demo", name="Tool Sharing", rule="Agents may NOT share tools across permission boundaries", enforcement="enforced"),
+                InterAgentPolicy(org_id="org-demo", name="Data Relay", rule="Data passed between agents must match both agents' access levels", enforcement="enforced"),
+                InterAgentPolicy(org_id="org-demo", name="Budget Transfer", rule="Token budget transfers require human approval", enforcement="enforced"),
+                InterAgentPolicy(org_id="org-demo", name="Task Delegation", rule="Agents may delegate within same department only", enforcement="enforced"),
+                InterAgentPolicy(org_id="org-demo", name="Result Aggregation", rule="Multi-agent results must be validated before output", enforcement="monitoring"),
             ]
             for p in policies:
                 db.add(p)
