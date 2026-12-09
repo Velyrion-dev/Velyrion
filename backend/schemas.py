@@ -86,6 +86,8 @@ class EventResponse(BaseModel):
     compute_cost_usd: float
     human_in_loop: bool
     risk_level: str
+    decision_receipt: Optional[str] = None
+    redacted_fields: list[str] = []
 
     class Config:
         from_attributes = True

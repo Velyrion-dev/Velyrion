@@ -570,3 +570,44 @@ class GovernancePolicy(Base):
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=_now, onupdate=_now)
+
+
+# ── 14. MCP Security Gateway & OpenTelemetry GenAI Spans ──────────────────────
+
+class McpServer(Base):
+    """Registered Model Context Protocol (MCP) server monitored by Velyrion MCP Proxy."""
+    __tablename__ = "mcp_servers"
+
+    server_id: Mapped[str] = mapped_column(String(64), primary_key=True, default=_uuid)
+    org_id: Mapped[str] = mapped_column(String(64), nullable=True, index=True)
+    created_by: Mapped[str] = mapped_column(String(64), nullable=True)
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
+    endpoint_url: Mapped[str] = mapped_column(Text, nullable=False)
+    transport: Mapped[str] = mapped_column(String(32), default="http-jsonrpc")
+    allowed_tools: Mapped[dict] = mapped_column(JSON, default=list)
+    scan_status: Mapped[str] = mapped_column(String(32), default="unscanned")
+    poison_findings: Mapped[dict] = mapped_column(JSON, default=list)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
+
+
+class OtelSpan(Base):
+    """OpenTelemetry GenAI (gen_ai.*) trace span mapped to governed agent telemetry."""
+    __tablename__ = "otel_spans"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=_uuid)
+    org_id: Mapped[str] = mapped_column(String(64), nullable=True, index=True)
+    trace_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    span_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    parent_span_id: Mapped[str] = mapped_column(String(64), nullable=True)
+    agent_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    operation_name: Mapped[str] = mapped_column(String(128), default="gen_ai.agent.action")
+    gen_ai_system: Mapped[str] = mapped_column(String(64), default="custom")
+    model: Mapped[str] = mapped_column(String(128), default="")
+    tool_name: Mapped[str] = mapped_column(String(128), default="")
+    input_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    output_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    latency_ms: Mapped[int] = mapped_column(Integer, default=0)
+    status_code: Mapped[str] = mapped_column(String(32), default="OK")
+    attributes: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
