@@ -191,28 +191,34 @@ await guardedAgent.run(prompt);`,
   },
   {
     label: "REST API Proxy",
-    code: `curl -X POST https://velyrion.onrender.com/api/agent/event \\
-  -H "Authorization: Bearer vlr_sk_..." \\
+    code: `# Pre-execution enforcement & audit (accepts x-api-key or Authorization: Bearer vlr_sk_...)
+curl -i -X POST https://velyrion.onrender.com/api/agent/event \\
+  -H "x-api-key: vlr_sk_..." \\
   -H "Content-Type: application/json" \\
   -d '{
     "agent_id": "agent-001",
     "task_description": "Execute database query",
-    "tool_used": "postgres_executor",
-    "parameters": {"sql": "SELECT count(*) FROM users"}
-  }'`,
+    "tool_used": "postgres_executor"
+  }'
+# HTTP 201 (human_in_loop=false) -> Safe to run tool
+# HTTP 201 (human_in_loop=true)  -> Hold for human approval (/api/approvals)
+# HTTP 403 or Gateway Error      -> Abort downstream tool call`,
   },
   {
     label: "n8n / Webhook",
-    code: `// In n8n, add an HTTP Request node before critical actions:
-// Method: POST
+    code: `// Place HTTP Request node BEFORE critical tool execution (Pre-Exec Gate):
 // URL: https://velyrion.onrender.com/api/agent/event
-// Header: Authorization: Bearer {{$env.VELYRION_KEY}}
+// Header: x-api-key: {{$env.VELYRION_KEY}}  (Bearer token also accepted)
 {
   "agent_id": "n8n-workflow-001",
   "task_description": "{{$json.task}}",
   "tool_used": "n8n_node",
   "token_cost": 0
-}`,
+}
+// IF node branching before running tool:
+// - status 201 && !human_in_loop -> ALLOW tool execution
+// - status 201 && human_in_loop  -> PAUSE pending /api/approvals
+// - status 403 or unreachable    -> DENY / abort downstream tool`,
   },
 ];
 
@@ -274,7 +280,7 @@ const FAQ_ITEMS = [
   },
   {
     q: "Does VELYRION read or store our proprietary customer data?",
-    a: "Velyrion operates under a zero-retention data privacy architecture. Sensitive tool payloads can be masked on-the-fly, and only cryptographically hashed metadata is stored in the audit ledger unless explicit enterprise full-trace retention is enabled.",
+    a: "By default, Velyrion stores only cryptographically hashed event metadata, risk decisions, and token/cost telemetry — without retaining raw prompts or tool outputs unless your organization explicitly passes payload fields in full-trace mode. See the field-by-field Privacy & Retention Matrix at /privacy.",
   },
   {
     q: "Can we deploy VELYRION entirely inside our own private cloud / VPC?",
@@ -361,8 +367,8 @@ export default function LandingPage() {
           {/* ── Value Proof Bar ── */}
           <div className="hero-stats-row">
             <div className="hero-stat">
-              <div className="hero-stat-value">&lt; 15ms</div>
-              <div className="hero-stat-label">Evaluation Latency</div>
+              <div className="hero-stat-value" style={{ whiteSpace: "nowrap" }}>&lt;&#160;15ms</div>
+              <div className="hero-stat-label">Server Eval Target</div>
             </div>
             <div className="hero-stat-divider" />
             <div className="hero-stat">
@@ -526,7 +532,7 @@ export default function LandingPage() {
             {/* Column 2: Velyrion Gateway */}
             <div className="arch-col">
               <div style={{ fontSize: 11, fontWeight: 700, color: "var(--accent-blue)", textTransform: "uppercase", marginBottom: 4 }}>
-                2. VELYRION Control Plane (&lt; 15ms)
+                2. VELYRION Control Plane (<span style={{ whiteSpace: "nowrap" }}>&lt;&#160;15ms</span> eval)
               </div>
               <div className="arch-box core">
                 <div className="arch-box-title">Deterministic Policy Engine</div>
@@ -773,8 +779,14 @@ export default function LandingPage() {
             </div>
           </div>
         </div>
-        <div className="footer-bottom">
-          © 2026 Velyrion Inc. All rights reserved. · Privacy Policy · Security Center · Terms of Service
+        <div className="footer-bottom" style={{ display: "flex", justifyContent: "center", gap: 12, flexWrap: "wrap" }}>
+          <span>© 2026 Velyrion Inc. All rights reserved.</span>
+          <span>·</span>
+          <Link href="/privacy" style={{ color: "inherit", textDecoration: "underline", textUnderlineOffset: 3 }}>Privacy &amp; Retention Policy</Link>
+          <span>·</span>
+          <Link href="/security" style={{ color: "inherit", textDecoration: "underline", textUnderlineOffset: 3 }}>Security &amp; SLA Scope</Link>
+          <span>·</span>
+          <Link href="/terms" style={{ color: "inherit", textDecoration: "underline", textUnderlineOffset: 3 }}>Terms of Service</Link>
         </div>
       </footer>
     </div>

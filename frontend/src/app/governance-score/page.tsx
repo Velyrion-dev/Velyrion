@@ -140,11 +140,12 @@ export default function GovernanceScorePage() {
     );
   }
 
+  const hasFleetEvidence = scores.length > 0 || agents.length > 0;
   const fleetAvg = scores.length > 0
     ? Math.round(scores.reduce((s, sc) => s + sc.overall_score, 0) / scores.length)
     : 0;
   const certifiedCount = scores.filter(s => s.certified).length;
-  const fleetColor = fleetAvg >= 80 ? "#10b981" : fleetAvg >= 60 ? "#f59e0b" : "#ef4444";
+  const fleetColor = !hasFleetEvidence ? "#06b6d4" : fleetAvg >= 80 ? "#10b981" : fleetAvg >= 60 ? "#f59e0b" : "#ef4444";
   const selected = scores.find(s => s.agent_id === selectedAgentId);
   const selectedAgent = agents.find(a => a.agent_id === selectedAgentId);
 
@@ -193,12 +194,12 @@ export default function GovernanceScorePage() {
                 fontWeight: 700,
                 padding: "2px 8px",
                 borderRadius: 4,
-                background: fleetAvg >= 80 ? "rgba(16,185,129,0.12)" : fleetAvg >= 60 ? "rgba(245,158,11,0.12)" : "rgba(239,68,68,0.12)",
+                background: !hasFleetEvidence ? "rgba(6,182,212,0.12)" : fleetAvg >= 80 ? "rgba(16,185,129,0.12)" : fleetAvg >= 60 ? "rgba(245,158,11,0.12)" : "rgba(239,68,68,0.12)",
                 color: fleetColor,
                 border: `1px solid ${fleetColor}30`,
               }}
             >
-              {fleetAvg >= 80 ? "Certified Fleet" : fleetAvg >= 60 ? "Monitored Fleet" : "At-Risk Fleet"}
+              {!hasFleetEvidence ? "No Evidence Yet" : fleetAvg >= 80 ? "Certified Fleet" : fleetAvg >= 60 ? "Monitored Fleet" : "At-Risk Fleet"}
             </span>
           </div>
 
@@ -275,8 +276,12 @@ export default function GovernanceScorePage() {
       {scores.length === 0 ? (
         <div className="card" style={{ padding: 48, textAlign: "center", color: "var(--text-muted)", marginTop: 20 }}>
           <CheckCircle2 style={{ width: 40, height: 40, color: "var(--accent-green)", margin: "0 auto 12px" }} />
-          <h3 style={{ margin: "0 0 6px", color: "var(--text-primary)" }}>No Scores Generated Yet</h3>
-          <p style={{ margin: 0, fontSize: 13 }}>Click &quot;Recompute Scores&quot; to evaluate your registered agents against the governance criteria.</p>
+          <h3 style={{ margin: "0 0 6px", color: "var(--text-primary)" }}>No Evidence Yet</h3>
+          <p style={{ margin: 0, fontSize: 13 }}>
+            {canRecompute
+              ? 'Register agents and ingest telemetry, then click "Recompute Scores" to evaluate governance criteria.'
+              : "No agents or governance telemetry exist in this organization yet."}
+          </p>
         </div>
       ) : (
         <div className="gs-main" style={{ marginTop: 24 }}>

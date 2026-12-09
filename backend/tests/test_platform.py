@@ -353,6 +353,31 @@ def test_full_security_rbac_tenant_isolation_and_pipeline():
             health_pub = await client.get("/health")
             assert health_pub.status_code == 200
             assert health_pub.json()["jwt_configured"] is True
+            assert health_pub.json()["server_eval_target_ms"] == 15
+
+            # 12. Empty-tenant traceability (NO_EVIDENCE audit chain & 0% compliance with needs_evidence)
+            r_empty = await client.post("/api/auth/signup", json={
+                "name": "Empty Tenant",
+                "email": "empty@orga.example.com",
+                "password": "StrongPassword123!",
+            })
+            assert r_empty.status_code == 200, r_empty.text
+            tok_empty = r_empty.json()["access_token"]
+
+            v_empty = await client.get("/api/audit/verify", headers=_auth_header(tok_empty))
+            assert v_empty.status_code == 200
+            assert v_empty.json()["chain_integrity"] == "NO_EVIDENCE"
+            assert v_empty.json()["total_events"] == 0
+
+            reg_empty = await client.get("/api/regulatory", headers=_auth_header(tok_empty))
+            assert reg_empty.status_code == 200
+            regs = reg_empty.json()
+            assert len(regs) == 5
+            eu_act = next(r for r in regs if r["regulation_id"] == "eu_ai_act")
+            assert eu_act["evidence_count"] == 0
+            assert eu_act["compliance_rate"] == 0
+            assert eu_act["scoring_definition"]
+            assert any(req["status"] == "needs_evidence" for req in eu_act["requirements"])
 
     _run(scenario())
 

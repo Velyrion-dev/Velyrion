@@ -83,6 +83,7 @@ export default function LiveFeedPage() {
   const [connected, setConnected] = useState(false);
   const [chain, setChain] = useState<ChainEntry[]>([]);
   const [predictions, setPredictions] = useState<Prediction[]>([]);
+  const [predictionsLoaded, setPredictionsLoaded] = useState(false);
   const [chainStatus, setChainStatus] = useState<{ chain_integrity: string; total_events: number; verified_events: number; merkle_root: string | null } | null>(null);
   const [autoScroll, setAutoScroll] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -91,7 +92,9 @@ export default function LiveFeedPage() {
 
   // Load predictions & chain on mount
   useEffect(() => {
-    fetchData<Prediction[]>("/api/predictions").then((d) => { if (d) setPredictions(d); });
+    fetchData<Prediction[]>("/api/predictions")
+      .then((d) => { if (d) setPredictions(d); })
+      .finally(() => setPredictionsLoaded(true));
     fetchData<ChainEntry[]>("/api/audit/chain?limit=15").then((d) => { if (d) setChain(d); });
     fetchData<typeof chainStatus>("/api/audit/verify").then((d) => { if (d) setChainStatus(d); });
   }, []);
@@ -264,7 +267,11 @@ export default function LiveFeedPage() {
               <h3 className="section-title" style={{ margin: 0 }}>AI Risk Predictive Modeling</h3>
             </div>
             {predictions.length === 0 ? (
-              <div style={{ color: "var(--text-muted)", fontSize: 13, padding: 20, textAlign: "center" }}>Loading predictions...</div>
+              <div style={{ color: "var(--text-muted)", fontSize: 13, padding: 20, textAlign: "center" }}>
+                {predictionsLoaded
+                  ? "No evidence yet — register agents and send events to compute risk forecasts."
+                  : "Loading predictions..."}
+              </div>
             ) : (
               <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
                 {predictions.slice(0, 6).map((p) => (
@@ -291,11 +298,20 @@ export default function LiveFeedPage() {
             </div>
             {chainStatus && (
               <div style={{ display: "flex", gap: 12, marginBottom: 12, flexWrap: "wrap" }}>
-                <div style={{ padding: "6px 14px", background: chainStatus.chain_integrity === "VERIFIED" ? "rgba(0,229,160,0.1)" : "rgba(255,59,92,0.1)", borderRadius: 8, fontSize: 12, fontWeight: 700, color: chainStatus.chain_integrity === "VERIFIED" ? "var(--accent-green)" : "var(--accent-red)", display: "flex", alignItems: "center", gap: 6 }}>
-                  {chainStatus.chain_integrity === "VERIFIED" ? <CheckCircle2 style={{ width: 13, height: 13 }} /> : <AlertTriangle style={{ width: 13, height: 13 }} />} {chainStatus.chain_integrity}
-                </div>
+                {(() => {
+                  const hasEvents = chainStatus.total_events > 0;
+                  const isVerified = hasEvents && chainStatus.chain_integrity === "VERIFIED";
+                  const label = !hasEvents || chainStatus.chain_integrity === "NO_EVIDENCE" ? "NO EVIDENCE YET" : chainStatus.chain_integrity;
+                  const bg = !hasEvents ? "rgba(6,182,212,0.1)" : isVerified ? "rgba(0,229,160,0.1)" : "rgba(255,59,92,0.1)";
+                  const color = !hasEvents ? "var(--accent-cyan)" : isVerified ? "var(--accent-green)" : "var(--accent-red)";
+                  return (
+                    <div style={{ padding: "6px 14px", background: bg, borderRadius: 8, fontSize: 12, fontWeight: 700, color, display: "flex", alignItems: "center", gap: 6 }}>
+                      {isVerified ? <CheckCircle2 style={{ width: 13, height: 13 }} /> : <AlertTriangle style={{ width: 13, height: 13 }} />} {label}
+                    </div>
+                  );
+                })()}
                 <div style={{ padding: "6px 14px", background: "var(--bg-secondary)", borderRadius: 8, fontSize: 11 }}>
-                  {chainStatus.total_events} events
+                  {chainStatus.total_events} {chainStatus.total_events === 1 ? "event" : "events"}
                 </div>
                 {chainStatus.merkle_root && (
                   <div style={{ padding: "6px 14px", background: "var(--bg-secondary)", borderRadius: 8, fontSize: 10, fontFamily: "monospace" }}>

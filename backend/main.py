@@ -291,6 +291,7 @@ async def root():
 
 @app.get("/health", tags=["system"])
 async def health_check():
+    from datetime import datetime, timezone
     return {
         "status": "healthy",
         "version": "3.0.0",
@@ -299,6 +300,8 @@ async def health_check():
         "uptime": "operational",
         "websocket_clients": ws_manager.client_count,
         "jwt_configured": bool(os.getenv("JWT_SECRET", "").strip()),
+        "server_eval_target_ms": 15,
+        "checked_at": datetime.now(timezone.utc).isoformat(),
     }
 
 

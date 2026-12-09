@@ -348,7 +348,18 @@ export const api = {
 
   // ── Regulatory Autopilot ──
   getRegulatoryAssessments: () =>
-    fetchAPI<{ assessment_id: string; regulation_id: string; regulation_name: string; compliance_rate: number; requirements: { name: string; status: string; detail: string }[]; assessed_at: string }[]>("/api/regulatory"),
+    fetchAPI<{
+      assessment_id: string;
+      regulation_id: string;
+      regulation_name: string;
+      compliance_rate: number;
+      requirements: { name: string; status: string; detail: string }[];
+      assessed_at: string;
+      tenant_scope?: string;
+      evidence_count?: number;
+      evidence_summary?: Record<string, number>;
+      scoring_definition?: string;
+    }[]>("/api/regulatory"),
   reassessRegulatory: () =>
     fetchAPI<{ assessed: number }>("/api/regulatory/reassess", { method: "POST" }),
   exportRegulatoryReport: (regulationId: string) =>
