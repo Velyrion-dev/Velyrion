@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useRef } from "react";
 import { api } from "@/lib/api";
 import { usePermissions } from "@/lib/auth";
 import { useToast } from "@/components/ToastProvider";
@@ -55,14 +55,27 @@ export default function PoliciesPage() {
   const [ruleSeverity, setRuleSeverity] = useState("HIGH");
   const [ruleMessage, setRuleMessage] = useState("");
   const [creating, setCreating] = useState(false);
+  const [loadingPolicy, setLoadingPolicy] = useState(false);
+  const latestReqRef = useRef(0);
 
   const loadPolicy = useCallback(async (filename: string) => {
+    const reqId = ++latestReqRef.current;
     setSelectedFile(filename);
+    setSelectedPolicy(null);
+    setLoadingPolicy(true);
     try {
       const data = await api.getPolicy(filename);
-      setSelectedPolicy(data as PolicyDetail);
+      if (latestReqRef.current === reqId) {
+        setSelectedPolicy(data as PolicyDetail);
+      }
     } catch {
-      // ignore
+      if (latestReqRef.current === reqId) {
+        setSelectedPolicy(null);
+      }
+    } finally {
+      if (latestReqRef.current === reqId) {
+        setLoadingPolicy(false);
+      }
     }
   }, []);
 
@@ -328,7 +341,11 @@ export default function PoliciesPage() {
 
         {/* Policy Detail */}
         <div>
-          {selectedPolicy ? (
+          {loadingPolicy ? (
+            <div className="card" style={{ padding: 48, textAlign: "center", color: "var(--text-muted)" }}>
+              Loading policy <code>{selectedFile}</code>...
+            </div>
+          ) : selectedPolicy ? (
             <div className="card" style={{ padding: 0 }}>
               <div style={{ padding: "16px 20px", borderBottom: "1px solid var(--border-color)", display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
                 <div>

@@ -50,15 +50,20 @@ export default function ThreatIntelPage() {
   const [feed, setFeed] = useState<ThreatFeedItem[]>([]);
   const [hourlyCounts, setHourlyCounts] = useState<number[]>(Array(24).fill(0));
   const [selectedPattern, setSelectedPattern] = useState<ThreatPattern | null>(null);
+  const [hasTelemetry, setHasTelemetry] = useState<boolean>(false);
 
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      const [backendPatterns, backendFeed, backendHourly] = await Promise.all([
+      const [backendPatterns, backendFeed, backendHourly, dashStats] = await Promise.all([
         api.getThreatPatterns().catch(() => []),
         api.getThreatFeed(30).catch(() => []),
         api.getThreatHourly().catch(() => ({ hours: Array(24).fill(0) })),
+        api.getStats().catch(() => null),
       ]);
+      if (dashStats) {
+        setHasTelemetry(dashStats.total_agents > 0 || dashStats.total_events > 0);
+      }
 
       if (backendPatterns && backendPatterns.length > 0) {
         const mapped: ThreatPattern[] = backendPatterns.map(p => ({
@@ -174,7 +179,9 @@ export default function ThreatIntelPage() {
           </button>
           <div className="ti-shield">
             <div className="ti-shield-icon">
-              {criticalCount === 0 ? (
+              {!hasTelemetry && totalThreats === 0 ? (
+                <Activity style={{ width: 22, height: 22, color: "var(--accent-cyan)" }} />
+              ) : criticalCount === 0 ? (
                 <ShieldCheck style={{ width: 22, height: 22, color: "var(--accent-green)" }} />
               ) : (
                 <ShieldAlert style={{ width: 22, height: 22, color: "var(--accent-red)" }} />
@@ -182,9 +189,17 @@ export default function ThreatIntelPage() {
             </div>
             <div className="ti-shield-text">
               <div className="ti-shield-status">
-                {criticalCount === 0 ? "Fleet Protected" : `${criticalCount} Critical Threats`}
+                {!hasTelemetry && totalThreats === 0
+                  ? "No Evidence Yet"
+                  : criticalCount === 0
+                  ? "Fleet Protected"
+                  : `${criticalCount} Critical Threats`}
               </div>
-              <div className="ti-shield-sub">{fmt(totalThreats)} threats detected</div>
+              <div className="ti-shield-sub">
+                {!hasTelemetry && totalThreats === 0
+                  ? "No agents or events observed"
+                  : `${fmt(totalThreats)} threats detected`}
+              </div>
             </div>
           </div>
         </div>

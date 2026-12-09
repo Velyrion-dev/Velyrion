@@ -33,6 +33,7 @@ from routers import auth as auth_router
 from routers import org as org_router
 from routers import platform_admin
 from routers import api_keys
+from routers import mcp_gateway, otel, well_known
 from ws_manager import ws_manager
 
 # ── Structured Logging ──────────────────────────────────────────────────────────
@@ -274,6 +275,9 @@ app.include_router(copilot.router)
 app.include_router(org_router.router)
 app.include_router(platform_admin.router)
 app.include_router(api_keys.router)
+app.include_router(mcp_gateway.router)
+app.include_router(otel.router)
+app.include_router(well_known.router)
 
 
 # ── System Endpoints ───────────────────────────────────────────────────────────
@@ -291,6 +295,7 @@ async def root():
 
 @app.get("/health", tags=["system"])
 async def health_check():
+    from datetime import datetime, timezone
     return {
         "status": "healthy",
         "version": "3.0.0",
@@ -299,6 +304,8 @@ async def health_check():
         "uptime": "operational",
         "websocket_clients": ws_manager.client_count,
         "jwt_configured": bool(os.getenv("JWT_SECRET", "").strip()),
+        "server_eval_target_ms": 15,
+        "checked_at": datetime.now(timezone.utc).isoformat(),
     }
 
 

@@ -69,6 +69,7 @@ const PRIMARY_SECTIONS: NavSection[] = [
       { href: "/connect", label: "Connect Agent", icon: Cpu },
       { href: "/graph", label: "Topology Graph", icon: Network },
       { href: "/multi-agent", label: "Multi-Agent Mesh", icon: GitFork },
+      { href: "/mcp-gateway", label: "MCP & Protocol Proxy", icon: Shield },
     ],
   },
   {

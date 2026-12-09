@@ -100,48 +100,73 @@ result = agent.invoke({"input": "Perform database audit"})`,
     icon: Zap,
     level: "No-Code",
     color: "#ea4b71",
-    description: "Insert an HTTP Request node into any n8n workflow for automated compliance logging.",
-    code: `// Add an HTTP Request node after your AI agent node:
+    description: "Choose Pre-Execution Enforcement before sensitive tools run, or Post-Execution Telemetry after agent completion.",
+    code: `// AUTHENTICATION (both accepted on agent endpoints):
+//   x-api-key: vlr_sk_your_org_key   (recommended for n8n/Make)
+//   Authorization: Bearer vlr_sk_your_org_key
 //
+// 1) PRE-EXECUTION ENFORCEMENT (place BEFORE tool execution; set "Continue on Fail" or IF node):
 // Method: POST
 // URL: ${API_BASE}/api/agent/event
-// Headers: Content-Type: application/json, x-api-key: vlr_sk_your_org_key
-// Body (JSON):
+// Body (do NOT include downstream output_data yet):
 {
   "agent_id": "n8n-workflow-001",
   "task_description": "{{$json.task}}",
-  "tool_used": "n8n_{{$node.name}}",
-  "token_cost": 0,
-  "output_data": "{{$json.output}}"
-}`,
+  "tool_used": "stripe_payout",
+  "token_cost": 0
+}
+// Branch downstream execution on response:
+// - HTTP 201 & human_in_loop === false -> ALLOW: proceed to downstream tool
+// - HTTP 201 & human_in_loop === true  -> PAUSE: halt & poll /api/approvals before running tool
+// - HTTP 403                           -> DENY / KILL: abort tool call and notify SecOps
+// - Network error / 5xx                -> GATEWAY UNREACHABLE: fail closed on critical tools
+//
+// 2) POST-EXECUTION TELEMETRY (optional second node AFTER tool finishes, omits sensitive payloads unless opted in):
+// POST ${API_BASE}/api/agent/event -> { "agent_id": "n8n-workflow-001", "task_description": "{{$json.task}}", "tool_used": "n8n_{{$node.name}}", "duration_ms": 420 }`,
   },
   {
     name: "Make.com",
     icon: Cpu,
     level: "No-Code",
     color: "#8b5cf6",
-    description: "Add an HTTP module in your Make scenario to stream governed execution events.",
-    code: `// Add an HTTP "Make a request" module:
+    description: "Add an HTTP module before sensitive steps to gate execution, or after steps to record audit telemetry.",
+    code: `// Add an HTTP "Make a request" module BEFORE your critical action:
 //
 // URL: ${API_BASE}/api/agent/event
 // Method: POST
-// Headers: x-api-key: vlr_sk_your_org_key
+// Headers: x-api-key: vlr_sk_your_org_key   (Bearer vlr_sk_... also accepted)
 // Body type: JSON
-// Request content:
 {
   "agent_id": "make-scenario-001",
   "task_description": "{{1.task}}",
   "tool_used": "make_module",
   "token_cost": 0
-}`,
+}
+// Router step:
+//   - HTTP 201 & human_in_loop=false -> Execute downstream action
+//   - HTTP 201 & human_in_loop=true  -> Route to Approval Queue
+//   - HTTP 403 or Gateway Error      -> Abort action`,
   },
   {
     name: "REST API",
     icon: Globe,
     level: "Any",
     color: "#3b82f6",
-    description: "Universal REST endpoint — compatible with any language, framework, or orchestrator.",
-    code: `curl -X POST ${API_BASE}/api/agent/event \\
+    description: "Universal REST endpoints — supports both Pre-Execution Gating and Post-Execution Telemetry.",
+    code: `# Step 1: Pre-Execution Policy Check (or POST /api/agent/event to gate & audit atomically)
+curl -X POST ${API_BASE}/api/policies/evaluate \\
+  -H "x-api-key: vlr_sk_your_org_key" \\
+  -H "Content-Type: application/json" \\
+  -d '{
+    "agent_id": "my-agent-001",
+    "tool_used": "payment_gateway",
+    "task": "Process customer payment verification",
+    "confidence_score": 0.98
+  }'
+# Response [] -> No rule violations; non-empty list shows action: BLOCK | REQUIRE_APPROVAL | KILL | WARN
+
+# Step 2: Enforce & Record Immutable Audit Event (201 = allowed / HITL pending, 403 = blocked/locked)
+curl -X POST ${API_BASE}/api/agent/event \\
   -H "x-api-key: vlr_sk_your_org_key" \\
   -H "Content-Type: application/json" \\
   -d '{
@@ -206,12 +231,35 @@ export default function ConnectPage() {
             className={`cn-filter-btn ${filter === f ? "active" : ""}`}
             onClick={() => {
               setFilter(f);
-              setSelected(0);
+              const nextFiltered = f === "All" ? PLATFORMS : PLATFORMS.filter(p => p.level === f);
+              const nextIdx = nextFiltered.length > 0 ? PLATFORMS.indexOf(nextFiltered[0]) : 0;
+              setSelected(nextIdx >= 0 ? nextIdx : 0);
+              setCopied(false);
             }}
           >
             {f === "All" ? "All Integrations" : f === "Code" ? "Code SDKs" : f === "No-Code" ? "No-Code Platforms" : "Universal APIs"}
           </button>
         ))}
+      </div>
+
+      {/* Credential & Enforcement Mode Banner */}
+      <div className="card" style={{ padding: "14px 18px", marginBottom: 20, display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: 16 }}>
+        <div>
+          <div style={{ fontSize: 11, fontWeight: 700, textTransform: "uppercase", color: "var(--accent-cyan)", letterSpacing: "0.05em", marginBottom: 4 }}>
+            Accepted Agent Credentials
+          </div>
+          <p style={{ margin: 0, fontSize: 12, color: "var(--text-secondary)", lineHeight: 1.5 }}>
+            Pass your org secret key via <code>x-api-key: vlr_sk_...</code> (recommended) or <code>Authorization: Bearer vlr_sk_...</code>. Both headers authenticate identically on <code>/api/agent/event</code> and <code>/api/policies/evaluate</code>.
+          </p>
+        </div>
+        <div>
+          <div style={{ fontSize: 11, fontWeight: 700, textTransform: "uppercase", color: "var(--accent-green)", letterSpacing: "0.05em", marginBottom: 4 }}>
+            Enforcement vs. Telemetry Modes
+          </div>
+          <p style={{ margin: 0, fontSize: 12, color: "var(--text-secondary)", lineHeight: 1.5 }}>
+            <strong>Pre-Execution Gate:</strong> Call <code>POST /api/agent/event</code> before invoking a downstream tool; run the tool only on HTTP <code>201</code> with <code>human_in_loop: false</code>, pause on <code>human_in_loop: true</code>, and abort on HTTP <code>403</code> or unreachable gateway (fail-closed). <strong>Post-Execution Reporting:</strong> Log completed actions without blocking downstream flow.
+          </p>
+        </div>
       </div>
 
       {/* Main Grid */}

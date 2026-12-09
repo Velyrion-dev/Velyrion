@@ -78,20 +78,38 @@ function CostBar({ pct }: { pct: number }) {
   );
 }
 
+interface ComplianceSummary {
+  assessment_id: string;
+  regulation_id: string;
+  regulation_name: string;
+  compliance_rate: number;
+  assessed_at: string;
+  tenant_scope?: string;
+  evidence_count?: number;
+  scoring_definition?: string;
+}
+
 export default function DashboardPage() {
   const [stats, setStats] = useState<DashboardStats | null>(null);
   const [health, setHealth] = useState<AgentHealth[]>([]);
   const [costs, setCosts] = useState<AgentCost[]>([]);
+  const [compliance, setCompliance] = useState<ComplianceSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
   const loadData = () => {
     setRefreshing(true);
-    Promise.all([api.getStats(), api.getHealth(), api.getCosts()])
-      .then(([s, h, c]) => {
+    Promise.all([
+      api.getStats(),
+      api.getHealth(),
+      api.getCosts(),
+      api.getRegulatoryAssessments().catch(() => []),
+    ])
+      .then(([s, h, c, reg]) => {
         setStats(s);
         setHealth(h);
         setCosts(c);
+        setCompliance(reg);
       })
       .catch((err) => console.error("Error loading dashboard data:", err))
       .finally(() => {
@@ -184,10 +202,13 @@ export default function DashboardPage() {
         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
           <ShieldCheck style={{ width: 18, height: 18, color: "var(--accent-green)" }} />
           <span style={{ fontSize: 13, fontWeight: 700, color: "var(--text-primary)" }}>
-            Runtime Perimeter: <span style={{ color: "var(--accent-green)" }}>All Guardrails Active</span>
+            Runtime Perimeter:{" "}
+            <span style={{ color: stats.total_agents > 0 ? "var(--accent-green)" : "var(--accent-cyan)" }}>
+              {stats.total_agents > 0 ? "Guardrails Enforcing" : "Policy Rules Armed (No Agents Enrolled)"}
+            </span>
           </span>
           <span style={{ fontSize: 12, color: "var(--text-muted)" }}>
-            · Pre-Execution Zero-Trust Policy Engine Operational (&lt; 15ms)
+            · Pre-Execution Policy Engine Ready (&lt;&#160;15ms server eval target)
           </span>
         </div>
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
@@ -312,17 +333,25 @@ export default function DashboardPage() {
                 </tr>
               </thead>
               <tbody>
-                {health.slice(0, 8).map((h) => (
-                  <tr key={h.agent_id}>
-                    <td className="cell-primary">{h.agent_name}</td>
-                    <td>
-                      <HealthBar score={h.health_score} />
-                    </td>
-                    <td>
-                      <span className={`badge badge-${h.status.toLowerCase()}`}>{h.status}</span>
+                {health.length === 0 ? (
+                  <tr>
+                    <td colSpan={3} style={{ textAlign: "center", padding: "24px 12px", color: "var(--text-muted)", fontSize: 12 }}>
+                      No agents registered yet. Connect your first agent in <Link href="/connect" style={{ color: "var(--accent-cyan)" }}>Connect Agent</Link> to inspect health scores.
                     </td>
                   </tr>
-                ))}
+                ) : (
+                  health.slice(0, 8).map((h) => (
+                    <tr key={h.agent_id}>
+                      <td className="cell-primary">{h.agent_name}</td>
+                      <td>
+                        <HealthBar score={h.health_score} />
+                      </td>
+                      <td>
+                        <span className={`badge badge-${h.status.toLowerCase()}`}>{h.status}</span>
+                      </td>
+                    </tr>
+                  ))
+                )}
               </tbody>
             </table>
           </div>
@@ -363,17 +392,25 @@ export default function DashboardPage() {
                 </tr>
               </thead>
               <tbody>
-                {costs.map((c) => (
-                  <tr key={c.agent_id}>
-                    <td className="cell-primary">{c.agent_name}</td>
-                    <td style={{ minWidth: 180 }}>
-                      <CostBar pct={c.budget_usage_pct} />
-                    </td>
-                    <td style={{ fontVariantNumeric: "tabular-nums", fontWeight: 600 }}>
-                      ${c.total_cost_usd.toFixed(2)}
+                {costs.length === 0 ? (
+                  <tr>
+                    <td colSpan={3} style={{ textAlign: "center", padding: "24px 12px", color: "var(--text-muted)", fontSize: 12 }}>
+                      No token spend recorded yet. Budget utilization appears once governed events arrive.
                     </td>
                   </tr>
-                ))}
+                ) : (
+                  costs.map((c) => (
+                    <tr key={c.agent_id}>
+                      <td className="cell-primary">{c.agent_name}</td>
+                      <td style={{ minWidth: 180 }}>
+                        <CostBar pct={c.budget_usage_pct} />
+                      </td>
+                      <td style={{ fontVariantNumeric: "tabular-nums", fontWeight: 600 }}>
+                        ${c.total_cost_usd.toFixed(2)}
+                      </td>
+                    </tr>
+                  ))
+                )}
               </tbody>
             </table>
           </div>
@@ -429,14 +466,16 @@ export default function DashboardPage() {
         </div>
       </div>
 
-      {/* Compliance Posture */}
+      {/* Compliance Posture — synced directly with Regulatory Autopilot */}
       <div className="card">
         <div
           style={{
             display: "flex",
             justifyContent: "space-between",
             alignItems: "center",
-            marginBottom: 16,
+            marginBottom: 12,
+            flexWrap: "wrap",
+            gap: 8,
           }}
         >
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
@@ -454,34 +493,35 @@ export default function DashboardPage() {
           </Link>
         </div>
 
-        <div className="compliance-item">
-          <span className="compliance-label">SOC2 Type II</span>
-          <div className="compliance-bar-bg">
-            <div className="compliance-bar-fill" style={{ width: "94%" }} />
+        {compliance.length > 0 && (
+          <div style={{ fontSize: 11, color: "var(--text-muted)", marginBottom: 14 }}>
+            Scope: <code>{compliance[0].tenant_scope || "current-workspace"}</code> · Evidence items: {compliance[0].evidence_count ?? 0} ·{" "}
+            {compliance[0].scoring_definition || "Calculated from live org telemetry."}
           </div>
-          <span className="compliance-pct">94%</span>
-        </div>
-        <div className="compliance-item">
-          <span className="compliance-label">GDPR Article 22</span>
-          <div className="compliance-bar-bg">
-            <div className="compliance-bar-fill" style={{ width: "91%" }} />
-          </div>
-          <span className="compliance-pct">91%</span>
-        </div>
-        <div className="compliance-item">
-          <span className="compliance-label">EU AI Act (High-Risk)</span>
-          <div className="compliance-bar-bg">
-            <div className="compliance-bar-fill" style={{ width: "88%" }} />
-          </div>
-          <span className="compliance-pct">88%</span>
-        </div>
-        <div className="compliance-item">
-          <span className="compliance-label">HIPAA Security Rule</span>
-          <div className="compliance-bar-bg">
-            <div className="compliance-bar-fill" style={{ width: "96%" }} />
-          </div>
-          <span className="compliance-pct">96%</span>
-        </div>
+        )}
+
+        {["soc2", "gdpr", "eu_ai_act", "hipaa"].map((regId) => {
+          const fallbackLabels: Record<string, string> = {
+            soc2: "SOC 2 Type II",
+            gdpr: "GDPR",
+            eu_ai_act: "EU AI Act 2025",
+            hipaa: "HIPAA",
+          };
+          const item = compliance.find((c) => c.regulation_id === regId);
+          const pct = item ? item.compliance_rate : 0;
+          const evCount = item?.evidence_count ?? 0;
+          return (
+            <div key={regId} className="compliance-item">
+              <span className="compliance-label">{item?.regulation_name || fallbackLabels[regId]}</span>
+              <div className="compliance-bar-bg">
+                <div className="compliance-bar-fill" style={{ width: `${pct}%` }} />
+              </div>
+              <span className="compliance-pct">
+                {item ? (evCount === 0 && pct === 0 ? "No evidence yet (0%)" : `${pct}%`) : "—"}
+              </span>
+            </div>
+          );
+        })}
       </div>
     </div>
   );

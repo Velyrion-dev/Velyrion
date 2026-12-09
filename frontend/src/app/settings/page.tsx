@@ -560,6 +560,9 @@ export default function SettingsPage() {
                     </div>
                     <button
                       type="button"
+                      role="switch"
+                      aria-checked={n.enabled}
+                      aria-label={n.label}
                       className={`set-toggle ${n.enabled ? "on" : "off"}`}
                       onClick={() => toggleNotif(n.id)}
                     >
@@ -651,7 +654,7 @@ export default function SettingsPage() {
                     {user?.name || "Current Operator"} ({user?.email})
                   </div>
                   <div style={{ fontSize: 12, color: "var(--text-muted)", marginBottom: 16 }}>
-                    Role: {role} · Organization: {user?.org?.name || "Default Workspace"}
+                    Role: {role} · Organization: {user?.org?.name || "No Organization Assigned"}
                   </div>
                   <Link href="/org" className="btn btn-secondary btn-sm">
                     Manage Members in Organization Console →

@@ -20,9 +20,10 @@ const API_BASE = process.env.NEXT_PUBLIC_API_URL || "https://velyrion.onrender.c
 interface ServiceStatus {
   name: string;
   key: string;
-  status: "operational" | "degraded" | "down";
+  status: "checking" | "operational" | "degraded" | "down";
   latencyMs: number;
-  uptime: number;
+  probeSource: string;
+  sampleOkRate: number | null;
 }
 
 interface HealthPing {
@@ -31,6 +32,12 @@ interface HealthPing {
 }
 
 const STATUS_CONFIG = {
+  checking: {
+    color: "#06b6d4",
+    bg: "rgba(6,182,212,0.12)",
+    label: "Checking",
+    icon: Clock,
+  },
   operational: {
     color: "#10b981",
     bg: "rgba(16,185,129,0.12)",
@@ -63,8 +70,10 @@ const SERVICE_ICONS: Record<string, React.ComponentType<{ style?: React.CSSPrope
 export default function StatusPage() {
   const [services, setServices] = useState<ServiceStatus[]>([]);
   const [pings, setPings] = useState<HealthPing[]>([]);
-  const [overallStatus, setOverallStatus] = useState<"operational" | "degraded" | "down">("operational");
+  const [overallStatus, setOverallStatus] = useState<"checking" | "operational" | "degraded" | "down">("checking");
   const [lastChecked, setLastChecked] = useState<string>("");
+  const [checkedAtIso, setCheckedAtIso] = useState<string>("");
+  const [serverTargetMs, setServerTargetMs] = useState<number>(15);
   const [loading, setLoading] = useState(true);
 
   const checkHealth = async () => {
@@ -80,15 +89,27 @@ export default function StatusPage() {
       const res = await fetch(`${API_BASE}/health`, { signal: AbortSignal.timeout(10000) });
       const apiLatency = Date.now() - apiStart;
       coreOk = res.ok;
+      if (res.ok) {
+        const body = await res.json().catch(() => null);
+        if (body?.server_eval_target_ms) setServerTargetMs(Number(body.server_eval_target_ms));
+      }
       results.push({
         name: "Core REST Gateway",
         key: "api",
         status: res.ok ? (apiLatency > 3000 ? "degraded" : "operational") : "degraded",
         latencyMs: apiLatency,
-        uptime: 99.9,
+        probeSource: "Browser -> GET /health (includes network RTT)",
+        sampleOkRate: res.ok ? 100 : 0,
       });
     } catch {
-      results.push({ name: "Core REST Gateway", key: "api", status: "down", latencyMs: 0, uptime: 0 });
+      results.push({
+        name: "Core REST Gateway",
+        key: "api",
+        status: "down",
+        latencyMs: 0,
+        probeSource: "Browser -> GET /health (timed out / unreachable)",
+        sampleOkRate: 0,
+      });
     }
 
     // Check WebSocket
@@ -109,13 +130,21 @@ export default function StatusPage() {
         key: "ws",
         status: !coreOk ? "down" : wsLatency > 3000 ? "degraded" : "operational",
         latencyMs: wsLatency,
-        uptime: 99.8,
+        probeSource: token ? "Browser -> WSS /ws/events handshake RTT" : "Derived from /health (sign in to probe WSS)",
+        sampleOkRate: coreOk ? 100 : 0,
       });
     } catch {
-      results.push({ name: "Real-time Telemetry Socket", key: "ws", status: "down", latencyMs: 0, uptime: 0 });
+      results.push({
+        name: "Real-time Telemetry Socket",
+        key: "ws",
+        status: "down",
+        latencyMs: 0,
+        probeSource: "Browser -> WSS /ws/events (connection failed)",
+        sampleOkRate: 0,
+      });
     }
 
-    // Check Agents (with auth header if signed in, otherwise follow core /health status)
+    // Check Agents
     const agentsStart = Date.now();
     try {
       const res = token
@@ -128,10 +157,18 @@ export default function StatusPage() {
         key: "agents",
         status: ok ? (agentsLatency > 3000 ? "degraded" : "operational") : "degraded",
         latencyMs: res ? agentsLatency : (results[0]?.latencyMs || 0),
-        uptime: 99.9,
+        probeSource: token ? "Browser -> GET /api/agents (network + DB RTT)" : "Derived from /health (unauthenticated)",
+        sampleOkRate: ok ? 100 : 0,
       });
     } catch {
-      results.push({ name: "Agent Registry & Policy Engine", key: "agents", status: "down", latencyMs: 0, uptime: 0 });
+      results.push({
+        name: "Agent Registry & Policy Engine",
+        key: "agents",
+        status: "down",
+        latencyMs: 0,
+        probeSource: "Browser -> GET /api/agents (failed)",
+        sampleOkRate: 0,
+      });
     }
 
     // Check Events
@@ -147,19 +184,28 @@ export default function StatusPage() {
         key: "events",
         status: ok ? (eventsLatency > 3000 ? "degraded" : "operational") : "degraded",
         latencyMs: res ? eventsLatency : (results[0]?.latencyMs || 0),
-        uptime: 99.9,
+        probeSource: token ? "Browser -> GET /api/events?limit=1 (network + DB RTT)" : "Derived from /health (unauthenticated)",
+        sampleOkRate: ok ? 100 : 0,
       });
     } catch {
-      results.push({ name: "Immutable Audit Log Stream", key: "events", status: "down", latencyMs: 0, uptime: 0 });
+      results.push({
+        name: "Immutable Audit Log Stream",
+        key: "events",
+        status: "down",
+        latencyMs: 0,
+        probeSource: "Browser -> GET /api/events?limit=1 (failed)",
+        sampleOkRate: 0,
+      });
     }
 
-    // Inferred engines
+    // Gateway-derived engines (not independently probed from browser)
     results.push({
       name: "Behavioral Drift Analyzer",
       key: "anomaly",
       status: results[0].status === "operational" ? "operational" : "degraded",
       latencyMs: results[0].latencyMs,
-      uptime: 99.7,
+      probeSource: "Derived from Core REST Gateway probe",
+      sampleOkRate: results[0].sampleOkRate,
     });
 
     results.push({
@@ -167,22 +213,23 @@ export default function StatusPage() {
       key: "alerts",
       status: results[0].status === "operational" ? "operational" : "degraded",
       latencyMs: results[0].latencyMs,
-      uptime: 99.9,
+      probeSource: "Derived from Core REST Gateway probe",
+      sampleOkRate: results[0].sampleOkRate,
     });
 
     setServices(results);
 
-    // Update ping history
     const primaryLatency = results[0]?.latencyMs || 0;
     if (primaryLatency > 0) {
       setPings((prev) => [...prev.slice(-29), { ts: Date.now(), latency: primaryLatency }]);
     }
 
-    // Overall status
     const hasDown = results.some((r) => r.status === "down");
     const hasDegraded = results.some((r) => r.status === "degraded");
     setOverallStatus(hasDown ? "down" : hasDegraded ? "degraded" : "operational");
-    setLastChecked(new Date().toLocaleTimeString());
+    const now = new Date();
+    setLastChecked(now.toLocaleTimeString());
+    setCheckedAtIso(now.toISOString());
     setLoading(false);
   };
 
@@ -230,14 +277,18 @@ export default function StatusPage() {
           </div>
           <div>
             <h1 style={{ fontSize: 18, fontWeight: 700, margin: 0, color: sc.color }}>
-              {sc.label === "Operational"
-                ? "All Systems Operational"
+              {overallStatus === "checking"
+                ? "Checking System Health..."
+                : sc.label === "Operational"
+                ? "All Probed Endpoints Operational"
                 : sc.label === "Degraded"
-                ? "Partial Service Degradation"
+                ? "Partial Service Degradation (High Probe RTT or Error)"
                 : "Service Outage Detected"}
             </h1>
             <p style={{ fontSize: 12, color: "var(--text-muted)", margin: "4px 0 0" }}>
-              Continuous probe · Last verified: {lastChecked || "Checking..."}
+              {lastChecked
+                ? `Browser-to-gateway probe · Last verified: ${lastChecked} (${checkedAtIso}) · Server policy eval target: ≤${serverTargetMs}ms`
+                : "Running initial live probe from your browser — status updates once measurement completes."}
             </p>
           </div>
         </div>
@@ -312,6 +363,10 @@ export default function StatusPage() {
                   </span>
                 </div>
 
+                <div style={{ fontSize: 11, color: "var(--text-muted)", marginBottom: 10 }}>
+                  Source: {s.probeSource}
+                </div>
+
                 <div
                   style={{
                     display: "flex",
@@ -322,7 +377,7 @@ export default function StatusPage() {
                 >
                   <div>
                     <div style={{ fontSize: 10, color: "var(--text-muted)", textTransform: "uppercase" }}>
-                      Latency
+                      Network Probe RTT
                     </div>
                     <div style={{ fontSize: 14, fontWeight: 700, color: "var(--text-primary)", marginTop: 2 }}>
                       {s.latencyMs > 0 ? `${s.latencyMs}ms` : "—"}
@@ -330,17 +385,17 @@ export default function StatusPage() {
                   </div>
                   <div style={{ textAlign: "right" }}>
                     <div style={{ fontSize: 10, color: "var(--text-muted)", textTransform: "uppercase" }}>
-                      30-Day Uptime
+                      Session Probe Result
                     </div>
                     <div
                       style={{
                         fontSize: 14,
                         fontWeight: 700,
-                        color: s.uptime >= 99.5 ? "var(--accent-green)" : "var(--accent-yellow)",
+                        color: s.sampleOkRate === 100 ? "var(--accent-green)" : "var(--accent-red)",
                         marginTop: 2,
                       }}
                     >
-                      {s.uptime}%
+                      {s.sampleOkRate !== null ? `${s.sampleOkRate}%` : "—"}
                     </div>
                   </div>
                 </div>

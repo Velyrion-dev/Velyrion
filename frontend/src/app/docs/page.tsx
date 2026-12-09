@@ -15,18 +15,18 @@ interface Endpoint {
 
 const ENDPOINTS: Endpoint[] = [
   {
-    method: "POST", path: "/api/agent/event", title: "Ingest Agent Event",
-    description: "Main webhook — receives agent actions, validates permissions, detects anomalies, and triggers responses.",
+    method: "POST", path: "/api/agent/event", title: "Enforce & Ingest Agent Event",
+    description: "Primary governance gateway — authenticates via x-api-key: vlr_sk_... or Authorization: Bearer vlr_sk_.... Evaluates policies, detects anomalies, creates HITL approvals when needed, and writes the hash-chained audit record. Call before downstream tool execution for pre-exec gating (allow on HTTP 201 + human_in_loop=false; pause on human_in_loop=true; abort on HTTP 403 or gateway outage).",
     params: [
       { name: "agent_id", type: "string", required: true, desc: "Unique agent identifier" },
-      { name: "task_description", type: "string", required: true, desc: "What the agent did" },
-      { name: "tool_used", type: "string", required: true, desc: "Tool or API called" },
+      { name: "task_description", type: "string", required: true, desc: "What the agent intends to do / did" },
+      { name: "tool_used", type: "string", required: true, desc: "Tool or API invoked" },
       { name: "token_cost", type: "integer", required: false, desc: "Tokens consumed" },
       { name: "compute_cost_usd", type: "float", required: false, desc: "Cost in USD" },
       { name: "confidence_score", type: "float", required: false, desc: "0.0 - 1.0 confidence" },
       { name: "duration_ms", type: "integer", required: false, desc: "Execution time in ms" },
-      { name: "input_data", type: "string", required: false, desc: "Input sent to the tool" },
-      { name: "output_data", type: "string", required: false, desc: "Output received" },
+      { name: "input_data", type: "string", required: false, desc: "Input payload (optional; omitted unless tracing opted in)" },
+      { name: "output_data", type: "string", required: false, desc: "Output payload (post-execution reporting mode only)" },
     ],
     bodyExample: `{
   "agent_id": "agent-001",
@@ -36,14 +36,46 @@ const ENDPOINTS: Endpoint[] = [
   "compute_cost_usd": 0.003,
   "confidence_score": 0.95
 }`,
-    responseExample: `{
+    responseExample: `// HTTP 201 Created (ALLOW if human_in_loop=false; PAUSE FOR APPROVAL if human_in_loop=true)
+{
   "event_id": "evt_abc123",
-  "timestamp": "2025-01-15T10:30:00Z",
+  "timestamp": "2026-12-09T10:30:00Z",
   "agent_id": "agent-001",
   "risk_level": "LOW",
+  "human_in_loop": false,
   "task_description": "Query customer database",
-  "tool_used": "sql_executor"
+  "tool_used": "sql_executor",
+  "event_hash": "9f2a..."
+}
+// HTTP 403 Forbidden (DENY / KILL — abort downstream tool immediately)
+{
+  "detail": "Action blocked: Agent attempted to use a tool outside its permission set"
 }`,
+  },
+  {
+    method: "POST", path: "/api/policies/evaluate", title: "Pre-Execution Policy Check (Dry Run)",
+    description: "Non-mutating pre-flight evaluation against active org policies without creating an audit row. Returns triggered rule violations so an orchestrator can decide allow vs block/HITL.",
+    params: [
+      { name: "agent_id", type: "string", required: true, desc: "Target agent ID" },
+      { name: "tool_used", type: "string", required: false, desc: "Proposed tool name" },
+      { name: "task", type: "string", required: false, desc: "Proposed task description" },
+      { name: "confidence_score", type: "float", required: false, desc: "0.0 - 1.0 confidence" },
+    ],
+    bodyExample: `{
+  "agent_id": "agent-001",
+  "tool_used": "admin_console",
+  "task": "Export payroll table",
+  "confidence_score": 0.92
+}`,
+    responseExample: `[
+  {
+    "rule_name": "Block unauthorized tools",
+    "action": "BLOCK",
+    "severity": "HIGH",
+    "message": "Agent attempted to use a tool outside its permission set",
+    "policy_file": "finance-agents.yaml"
+  }
+]`,
   },
   {
     method: "POST", path: "/api/agents", title: "Register Agent",
@@ -175,7 +207,7 @@ export default function DocsPage() {
       <div className="dc-header">
         <div>
           <h1 className="lb-title">API Documentation</h1>
-          <p className="lb-subtitle">Interactive reference for the Velyrion Governance API</p>
+          <p className="lb-subtitle">Interactive reference for the Velyrion Governance API · Accepts <code>x-api-key: vlr_sk_...</code> or <code>Authorization: Bearer ...</code></p>
         </div>
         <div className="dc-base-url">
           <span style={{ fontSize: 10, color: "var(--text-muted)", textTransform: "uppercase", letterSpacing: 1 }}>Base URL</span>

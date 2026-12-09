@@ -1,0 +1,22 @@
+{
+  "name": "@velyrion/sdk",
+  "version": "1.0.0",
+  "description": "TypeScript / Node.js SDK for VELYRION Runtime AI Agent Governance, MCP Gateway, OTel GenAI & Ed25519 Receipts",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc",
+    "test": "node --test test/sdk.test.mjs"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "license": "MIT"
+}

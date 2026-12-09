@@ -25,7 +25,7 @@ Decorators:
 __version__ = "1.0.0"
 
 from velyrion.client import VelyrionClient as Velyrion
-from velyrion.client import AgentKilledException, ActionBlockedException
+from velyrion.client import AgentKilledException, ActionBlockedException, ApprovalRequiredException
 from velyrion.decorators import governed, track
 from velyrion.policy import Policy
 
@@ -43,5 +43,6 @@ __all__ = [
     "Policy",
     "AgentKilledException",
     "ActionBlockedException",
+    "ApprovalRequiredException",
     "__version__",
 ]
