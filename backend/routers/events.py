@@ -16,6 +16,8 @@ from engines.anomaly_engine import detect_anomalies
 from engines.incident_engine import create_incident
 from engines.alert_engine import dispatch_alert
 from engines.crypto_chain import compute_event_hash, GENESIS_HASH
+from engines.security_firewall import redact_sensitive_data, scan_prompt_and_tool_injection
+from engines.crypto_receipts import sign_decision_receipt
 from ws_manager import ws_manager
 from auth import get_current_user, decode_token
 from routers.user_scope import get_user_agent_ids, get_user_org_id
@@ -139,9 +141,30 @@ async def ingest_event(
     if not event.agent_name:
         event.agent_name = agent.agent_name
 
-    # 2. Permission & custom DB policy checks
+    # Redact secrets & PII before storing or broadcasting telemetry
+    clean_input, input_tags = redact_sensitive_data(event.input_data)
+    clean_output, output_tags = redact_sensitive_data(event.output_data)
+    redacted_tags = sorted(set(input_tags + output_tags))
+    event.input_data = clean_input
+    event.output_data = clean_output
+
+    # 2. Permission & custom DB policy checks + real-time Injection/RCE/SSRF firewall
     violations = await check_permissions(db, agent, event)
     policy_hitl_reason = ""
+
+    for src_label, txt in (
+        ("task_description", event.task_description),
+        ("input_data", clean_input),
+        ("output_data", clean_output),
+    ):
+        for finding in scan_prompt_and_tool_injection(txt, source=src_label):
+            violations.append(Violation(
+                agent_id=agent.agent_id,
+                violation_type=finding["type"],
+                description=f"[Firewall:{finding['source']}] {finding['detail']}",
+                severity=_severity_to_risk(finding["severity"]),
+                action_taken="BLOCKED",
+            ))
 
     # Count recent actions in last hour for rate-limit rules
     one_hour_ago = datetime.utcnow() - timedelta(hours=1)
@@ -339,6 +362,20 @@ async def ingest_event(
 
     await db.commit()
     await db.refresh(audit)
+
+    # Issue offline-verifiable Ed25519 enforcement receipt
+    receipt = sign_decision_receipt({
+        "decision": "REQUIRE_APPROVAL" if hitl_required else "ALLOW",
+        "event_id": audit.event_id,
+        "agent_id": agent.agent_id,
+        "org_id": agent.org_id,
+        "tool_used": audit.tool_used,
+        "risk_level": audit.risk_level.value if hasattr(audit.risk_level, "value") else str(audit.risk_level),
+        "event_hash": audit.event_hash,
+        "redacted_fields": redacted_tags,
+    })
+    setattr(audit, "decision_receipt", receipt)
+    setattr(audit, "redacted_fields", redacted_tags)
 
     # 8. Broadcast to org-scoped WebSocket clients
     try:

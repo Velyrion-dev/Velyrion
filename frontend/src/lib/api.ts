@@ -348,7 +348,18 @@ export const api = {
 
   // ── Regulatory Autopilot ──
   getRegulatoryAssessments: () =>
-    fetchAPI<{ assessment_id: string; regulation_id: string; regulation_name: string; compliance_rate: number; requirements: { name: string; status: string; detail: string }[]; assessed_at: string }[]>("/api/regulatory"),
+    fetchAPI<{
+      assessment_id: string;
+      regulation_id: string;
+      regulation_name: string;
+      compliance_rate: number;
+      requirements: { name: string; status: string; detail: string }[];
+      assessed_at: string;
+      tenant_scope?: string;
+      evidence_count?: number;
+      evidence_summary?: Record<string, number>;
+      scoring_definition?: string;
+    }[]>("/api/regulatory"),
   reassessRegulatory: () =>
     fetchAPI<{ assessed: number }>("/api/regulatory/reassess", { method: "POST" }),
   exportRegulatoryReport: (regulationId: string) =>
@@ -608,6 +619,61 @@ export const apiKeysApi = {
     fetchAPI<{ message: string; key_id: string }>(`/api/api-keys/${keyId}`, {
       method: "DELETE",
     }),
+};
+
+// ── MCP Security Gateway, Firewall & OpenTelemetry GenAI ──
+
+export interface McpServerItem {
+  server_id: string;
+  name: string;
+  endpoint_url: string;
+  transport: string;
+  allowed_tools: string[];
+  scan_status: string;
+  poison_findings: { tool_name: string; severity: string; reasons: string[] }[];
+  enabled: boolean;
+  created_at: string;
+}
+
+export interface OtelTraceSummary {
+  trace_id: string;
+  span_count: number;
+  total_tokens: number;
+  max_latency_ms: number;
+  last_seen: string;
+}
+
+export const mcpGatewayApi = {
+  listServers: () => fetchAPI<McpServerItem[]>("/api/mcp/servers"),
+  registerServer: (data: { name: string; endpoint_url: string; transport?: string; allowed_tools?: string[] }) =>
+    fetchAPI<McpServerItem>("/api/mcp/servers", {
+      method: "POST",
+      body: JSON.stringify(data),
+    }),
+  deleteServer: (serverId: string) =>
+    fetchAPI<{ message: string }>(`/api/mcp/servers/${serverId}`, { method: "DELETE" }),
+  scanTools: (tools: Record<string, unknown>[], server_id?: string) =>
+    fetchAPI<{
+      total_tools: number;
+      clean_count: number;
+      poisoned_count: number;
+      status: string;
+      findings: { tool_name: string; severity: string; reasons: string[] }[];
+    }>("/api/mcp/scan-tools", {
+      method: "POST",
+      body: JSON.stringify({ tools, server_id }),
+    }),
+  firewallScan: (text: string, mcp_tools: Record<string, unknown>[] = []) =>
+    fetchAPI<{
+      allowed: boolean;
+      redacted_text: string;
+      redaction_tags: string[];
+      injection_findings: { type: string; severity: string; detail: string }[];
+    }>("/api/firewall/scan", {
+      method: "POST",
+      body: JSON.stringify({ text, mcp_tools }),
+    }),
+  listOtelTraces: (limit = 25) => fetchAPI<OtelTraceSummary[]>(`/api/otel/traces?limit=${limit}`),
 };
 
 // ── WebSocket URL ──

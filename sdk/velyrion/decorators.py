@@ -24,12 +24,22 @@ logger = logging.getLogger("velyrion")
 _global_client = None
 
 
-def _get_client(api_url: str = "http://localhost:8000", api_key: str = "", block_on_violation: bool = True):
+def _get_client(
+    api_url: str = "http://localhost:8000",
+    api_key: str = "",
+    block_on_violation: bool = True,
+    fail_closed: bool = True,
+):
     """Get or create a global VelyrionClient."""
     global _global_client
     if _global_client is None:
         from velyrion.client import VelyrionClient
-        _global_client = VelyrionClient(api_url=api_url, api_key=api_key, block_on_violation=block_on_violation)
+        _global_client = VelyrionClient(
+            api_url=api_url,
+            api_key=api_key,
+            block_on_violation=block_on_violation,
+            fail_closed=fail_closed,
+        )
     return _global_client
 
 
@@ -39,9 +49,11 @@ def governed(
     api_url: str = "http://localhost:8000",
     api_key: str = "",
     block_on_violation: bool = True,
+    fail_closed: bool = True,
 ):
     """
-    Decorator — wraps any function with VELYRION governance.
+    Pre-execution governance decorator — evaluates policies & security firewall
+    BEFORE executing the wrapped function, blocking disallowed or HITL-pending runs.
 
     @governed(agent_id="agent-001")
     def analyze_data(query):
@@ -52,41 +64,50 @@ def governed(
 
         @functools.wraps(func)
         def wrapper(*args, **kwargs):
-            client = _get_client(api_url, api_key, block_on_violation)
-            start = time.time()
+            client = _get_client(api_url, api_key, block_on_violation, fail_closed=fail_closed)
             task = f"{func.__name__}({str(args)[:100]})"
 
+            # Pre-execution zero-trust gate BEFORE side effects run
+            gate = client.pre_check(
+                agent_id=agent_id,
+                task=task,
+                tool=tool_name,
+                input_data=str(args)[:500],
+                confidence=0.85,
+            )
+            if gate.get("blocked") and block_on_violation:
+                from velyrion.client import ActionBlockedException
+                raise ActionBlockedException(gate.get("detail", "Blocked before execution"))
+
+            start = time.time()
             try:
                 result = func(*args, **kwargs)
                 duration = int((time.time() - start) * 1000)
-
-                response = client.report(
-                    agent_id=agent_id,
-                    task=task,
-                    tool=tool_name,
-                    input_data=str(args)[:500],
-                    output_data=str(result)[:500],
-                    confidence=0.85,
-                    duration_ms=duration,
-                )
-
-                if response.get("blocked") and block_on_violation:
-                    from velyrion.client import ActionBlockedException
-                    raise ActionBlockedException(response.get("detail", "Blocked"))
-
-                return result
-
-            except Exception as e:
-                duration = int((time.time() - start) * 1000)
-                if not isinstance(e, Exception.__class__):
+                try:
                     client.report(
                         agent_id=agent_id,
-                        task=task,
+                        task=f"Completed {task}",
+                        tool=tool_name,
+                        output_data=str(result)[:500],
+                        confidence=0.9,
+                        duration_ms=duration,
+                    )
+                except Exception:
+                    pass  # Telemetry completion log is secondary to pre-exec gate
+                return result
+            except Exception as e:
+                duration = int((time.time() - start) * 1000)
+                try:
+                    client.report(
+                        agent_id=agent_id,
+                        task=f"Errored {task}",
                         tool=tool_name,
                         output_data=f"ERROR: {e}",
                         confidence=0.1,
                         duration_ms=duration,
                     )
+                except Exception:
+                    pass
                 raise
 
         return wrapper

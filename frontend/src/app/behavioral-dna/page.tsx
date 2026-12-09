@@ -192,8 +192,12 @@ export default function BehavioralDNAPage() {
       {profiles.length === 0 ? (
         <div className="card" style={{ padding: 48, textAlign: "center", color: "var(--text-muted)", marginTop: 20 }}>
           <CheckCircle2 style={{ width: 40, height: 40, color: "var(--accent-green)", margin: "0 auto 12px" }} />
-          <h3 style={{ margin: "0 0 6px", color: "var(--text-primary)" }}>No Behavioral Profiles Available</h3>
-          <p style={{ margin: 0, fontSize: 13 }}>Click &quot;Recompute Baselines&quot; to synthesize DNA fingerprints from agent telemetry.</p>
+          <h3 style={{ margin: "0 0 6px", color: "var(--text-primary)" }}>No Behavioral Evidence Yet</h3>
+          <p style={{ margin: 0, fontSize: 13 }}>
+            {canRecompute
+              ? 'Register agents and ingest telemetry, then click "Recompute Baselines" to synthesize DNA fingerprints.'
+              : "No agents or behavioral telemetry exist in this organization yet."}
+          </p>
         </div>
       ) : (
         <div className="gs-main" style={{ marginTop: 24 }}>

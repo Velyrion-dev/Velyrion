@@ -42,6 +42,14 @@ class ActionBlockedException(Exception):
         super().__init__(f"Action blocked: {reason}")
 
 
+class ApprovalRequiredException(Exception):
+    """Raised when VELYRION requires Human-in-the-Loop approval before running."""
+    def __init__(self, reason: str, event_id: str = ""):
+        self.reason = reason
+        self.event_id = event_id
+        super().__init__(f"Approval required: {reason}")
+
+
 class VelyrionClient:
     """
     VELYRION SDK Client — governs AI agent actions.
@@ -73,12 +81,14 @@ class VelyrionClient:
         api_key: str = "",
         timeout: int = 10,
         block_on_violation: bool = True,
+        fail_closed: bool = False,
         log_level: str = "INFO",
     ):
         self.api_url = api_url.rstrip("/")
         self.api_key = api_key
         self.timeout = timeout
         self.block_on_violation = block_on_violation
+        self.fail_closed = fail_closed
         self._killed_agents: set[str] = set()
         self._paused_agents: set[str] = set()
         self._heartbeat_thread: Optional[threading.Thread] = None
@@ -217,6 +227,9 @@ class VelyrionClient:
                 result = {
                     "event_id": data.get("event_id", ""),
                     "risk_level": data.get("risk_level", "LOW"),
+                    "human_in_loop": bool(data.get("human_in_loop", False)),
+                    "decision_receipt": data.get("decision_receipt"),
+                    "redacted_fields": data.get("redacted_fields", []),
                     "violations_triggered": 0,
                     "blocked": False,
                 }
@@ -246,16 +259,115 @@ class VelyrionClient:
 
             else:
                 logger.error(f"[{agent_id}] API error: {r.status_code}")
+                if self.fail_closed:
+                    raise ActionBlockedException(f"Gateway returned HTTP {r.status_code} (fail-closed)")
                 return {"error": r.status_code, "blocked": False}
 
-        except (AgentKilledException, ActionBlockedException):
+        except (AgentKilledException, ActionBlockedException, ApprovalRequiredException):
             raise
         except requests.exceptions.ConnectionError:
+            if self.fail_closed:
+                raise ActionBlockedException("VELYRION gateway unreachable (fail-closed)")
             logger.warning(f"[{agent_id}] VELYRION unreachable — action allowed (fail-open)")
             return {"error": "connection_error", "blocked": False}
         except Exception as e:
+            if self.fail_closed:
+                raise ActionBlockedException(f"VELYRION pre-check failed (fail-closed): {e}")
             logger.error(f"[{agent_id}] SDK error: {e}")
             return {"error": str(e), "blocked": False}
+
+    # ── Pre-Execution Gate, MCP Gateway, OTel GenAI & Signed Receipts ───
+
+    def pre_check(
+        self,
+        agent_id: str,
+        task: str,
+        tool: str,
+        input_data: str = "",
+        confidence: float = 0.9,
+        tokens: int = 0,
+        cost_usd: float = 0.0,
+        raise_on_approval: bool = True,
+    ) -> dict:
+        """
+        Pre-execution zero-trust gate BEFORE running side effects.
+        Blocks on HTTP 403 or unreachable gateway (when fail_closed=True) and pauses on HITL.
+        """
+        res = self.report(
+            agent_id=agent_id,
+            task=task,
+            tool=tool,
+            input_data=input_data,
+            confidence=confidence,
+            tokens=tokens,
+            cost_usd=cost_usd,
+        )
+        if res.get("human_in_loop") and raise_on_approval:
+            raise ApprovalRequiredException(
+                f"Tool '{tool}' queued for Human-in-the-Loop approval",
+                event_id=res.get("event_id", ""),
+            )
+        return res
+
+    def call_mcp_tool(
+        self,
+        agent_id: str,
+        tool_name: str,
+        arguments: Optional[dict[str, Any]] = None,
+        server_id: Optional[str] = None,
+        forward: bool = False,
+    ) -> dict:
+        """Route an MCP tools/call request through VELYRION's MCP Security Gateway."""
+        payload = {
+            "jsonrpc": "2.0",
+            "id": str(uuid.uuid4()),
+            "method": "tools/call",
+            "agent_id": agent_id,
+            "server_id": server_id,
+            "forward": forward,
+            "params": {"name": tool_name, "arguments": arguments or {}},
+        }
+        r = self._request_with_retry(
+            "POST",
+            f"{self.api_url}/api/mcp/rpc",
+            json=payload,
+            headers=self._headers,
+            timeout=self.timeout,
+        )
+        data = r.json()
+        if r.status_code == 403:
+            raise ActionBlockedException(data.get("detail", "MCP action blocked"))
+        if "error" in data:
+            code = data["error"].get("code")
+            msg = data["error"].get("message", "MCP error")
+            if code == -32004:
+                raise ApprovalRequiredException(msg, event_id=data["error"].get("data", {}).get("approval_id", ""))
+            raise ActionBlockedException(msg)
+        return data.get("result", data)
+
+    def ingest_otel_spans(self, spans: list[dict[str, Any]]) -> dict:
+        """Send OpenTelemetry GenAI (gen_ai.*) spans to VELYRION."""
+        r = self._request_with_retry(
+            "POST",
+            f"{self.api_url}/api/otel/v1/traces",
+            json={"spans": spans},
+            headers=self._headers,
+            timeout=self.timeout,
+        )
+        r.raise_for_status()
+        return r.json()
+
+    def verify_receipt(self, receipt: str) -> dict:
+        """Verify an Ed25519 decision receipt against VELYRION's verification API."""
+        r = self._request_with_retry(
+            "POST",
+            f"{self.api_url}/api/receipts/verify",
+            json={"receipt": receipt},
+            headers=self._headers,
+            timeout=self.timeout,
+        )
+        r.raise_for_status()
+        return r.json()
 
     # ── Wrap: Instrument Any Agent ───────────────────────────────────────
 

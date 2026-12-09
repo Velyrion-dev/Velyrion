@@ -20,7 +20,7 @@ async def verify_audit_chain(
 ):
     agent_ids = await get_user_agent_ids(user, db)
     if not agent_ids:
-        return {"chain_integrity": "VERIFIED", "total_events": 0, "verified_events": 0, "merkle_root": None, "broken_at": None, "error": None}
+        return {"chain_integrity": "NO_EVIDENCE", "total_events": 0, "verified_events": 0, "merkle_root": None, "broken_at": None, "error": None}
     stmt = select(AuditLog).where(AuditLog.agent_id.in_(agent_ids)).order_by(AuditLog.timestamp.asc()).limit(limit)
     result = await db.execute(stmt)
     events = result.scalars().all()
@@ -41,8 +41,14 @@ async def verify_audit_chain(
     
     verification = verify_chain(event_dicts)
     
+    if verification["total_events"] == 0:
+        integrity = "NO_EVIDENCE"
+    elif verification["valid"]:
+        integrity = "VERIFIED"
+    else:
+        integrity = "BROKEN"
     return {
-        "chain_integrity": "VERIFIED" if verification["valid"] else "BROKEN",
+        "chain_integrity": integrity,
         "total_events": verification["total_events"],
         "verified_events": verification["verified_events"],
         "merkle_root": verification["merkle_root"],

@@ -27,11 +27,16 @@ interface RegulatoryAssessment {
   compliance_rate: number;
   requirements: Requirement[];
   assessed_at: string;
+  tenant_scope?: string;
+  evidence_count?: number;
+  evidence_summary?: Record<string, number>;
+  scoring_definition?: string;
 }
 
 const STATUS_MAP: Record<string, { color: string; bg: string; label: string }> = {
   compliant: { color: "#10b981", bg: "rgba(16,185,129,0.1)", label: "Compliant" },
   partial: { color: "#f59e0b", bg: "rgba(245,158,11,0.1)", label: "Partial" },
+  needs_evidence: { color: "#06b6d4", bg: "rgba(6,182,212,0.12)", label: "Needs Evidence" },
   non_compliant: { color: "#ef4444", bg: "rgba(239,68,68,0.1)", label: "Non-Compliant" },
 };
 
@@ -257,8 +262,13 @@ export default function RegulatoryAutopilotPage() {
               <div>
                 <h2 style={{ margin: 0, fontSize: 18, fontWeight: 800 }}>{selected.regulation_name}</h2>
                 <p style={{ margin: "4px 0 0", fontSize: 12, color: "var(--text-muted)" }}>
-                  Last Assessed: {new Date(selected.assessed_at).toLocaleDateString()} • {selected.requirements.length} Evaluated Clauses
+                  Assessment ID: <code>{selected.assessment_id.slice(0, 8)}</code> · Scope: <code>{selected.tenant_scope || "workspace"}</code> · Evidence: {selected.evidence_count ?? 0} item(s) · Last Assessed: {new Date(selected.assessed_at).toLocaleString()} · {selected.requirements.length} Evaluated Clauses
                 </p>
+                {selected.scoring_definition && (
+                  <p style={{ margin: "4px 0 0", fontSize: 11, color: "var(--text-muted)" }}>
+                    Scoring: {selected.scoring_definition}
+                  </p>
+                )}
               </div>
               <div style={{ textAlign: "right" }}>
                 <div style={{ fontSize: 24, fontWeight: 900, color: selected.compliance_rate >= 80 ? "#10b981" : "#f59e0b" }}>
@@ -312,7 +322,11 @@ export default function RegulatoryAutopilotPage() {
         <div className="card" style={{ padding: 48, textAlign: "center", color: "var(--text-muted)", marginTop: 20 }}>
           <CheckCircle2 style={{ width: 40, height: 40, color: "var(--accent-green)", margin: "0 auto 12px" }} />
           <h3 style={{ margin: "0 0 6px", color: "var(--text-primary)" }}>No Compliance Assessments Found</h3>
-          <p style={{ margin: 0, fontSize: 13 }}>Click &quot;Reassess Compliance&quot; to audit platform controls.</p>
+          <p style={{ margin: 0, fontSize: 13 }}>
+            {canReassess
+              ? 'Click "Reassess Compliance" to audit platform controls.'
+              : "Compliance assessments are generated once agents and telemetry exist in this organization."}
+          </p>
         </div>
       )}
     </div>
