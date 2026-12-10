@@ -44,9 +44,10 @@ class ActionBlockedException(Exception):
 
 class ApprovalRequiredException(Exception):
     """Raised when VELYRION requires Human-in-the-Loop approval before running."""
-    def __init__(self, reason: str, event_id: str = ""):
+    def __init__(self, reason: str, event_id: str = "", approval_id: str = ""):
         self.reason = reason
         self.event_id = event_id
+        self.approval_id = approval_id
         super().__init__(f"Approval required: {reason}")
 
 
@@ -102,7 +103,10 @@ class VelyrionClient:
     def _headers(self) -> dict:
         h = {"Content-Type": "application/json"}
         if self.api_key:
-            h["x-api-key"] = self.api_key
+            if self.api_key.startswith("vlr_sk_"):
+                h["x-api-key"] = self.api_key
+            else:
+                h["Authorization"] = f"Bearer {self.api_key}"
         return h
 
     # ── Health Check ─────────────────────────────────────────────────────
@@ -228,6 +232,8 @@ class VelyrionClient:
                     "event_id": data.get("event_id", ""),
                     "risk_level": data.get("risk_level", "LOW"),
                     "human_in_loop": bool(data.get("human_in_loop", False)),
+                    "approval_id": data.get("approval_id"),
+                    "approval_status": data.get("approval_status"),
                     "decision_receipt": data.get("decision_receipt"),
                     "redacted_fields": data.get("redacted_fields", []),
                     "violations_triggered": 0,
@@ -306,8 +312,65 @@ class VelyrionClient:
             raise ApprovalRequiredException(
                 f"Tool '{tool}' queued for Human-in-the-Loop approval",
                 event_id=res.get("event_id", ""),
+                approval_id=res.get("approval_id") or "",
             )
         return res
+
+    def get_approval_status(self, request_id: str) -> dict:
+        """Poll current status (PENDING, APPROVED, REJECTED) for a paused HITL approval request."""
+        r = self._request_with_retry(
+            "GET",
+            f"{self.api_url}/api/approvals/{request_id}/status",
+            headers=self._headers,
+            timeout=self.timeout,
+        )
+        r.raise_for_status()
+        return r.json()
+
+    def wait_for_approval(
+        self,
+        request_id: str,
+        poll_interval: float = 2.0,
+        timeout: float = 300.0,
+    ) -> dict:
+        """Block and poll until an operator approves or rejects the HITL request (or timeout)."""
+        deadline = time.time() + timeout
+        while True:
+            status = self.get_approval_status(request_id)
+            if status.get("approved"):
+                return status
+            if status.get("decided") and not status.get("approved"):
+                raise ActionBlockedException(
+                    f"HITL request {request_id} rejected by {status.get('reviewed_by') or 'operator'}",
+                    violation_type="HITL_REJECTED",
+                )
+            if time.time() >= deadline:
+                raise TimeoutError(f"Timed out waiting for HITL approval {request_id}")
+            time.sleep(poll_interval)
+
+    def exchange_workload_token(
+        self,
+        assertion: str,
+        org_id: Optional[str] = None,
+        org_slug: Optional[str] = None,
+        provider_id: Optional[str] = None,
+    ) -> str:
+        """Exchange a cloud OIDC JWT (AWS/Azure/GCP/K8s) for a short-lived Velyrion bearer token."""
+        r = self._request_with_retry(
+            "POST",
+            f"{self.api_url}/api/auth/workload",
+            json={
+                "assertion": assertion,
+                "org_id": org_id,
+                "org_slug": org_slug,
+                "provider_id": provider_id,
+            },
+            timeout=self.timeout,
+        )
+        r.raise_for_status()
+        token = r.json()["access_token"]
+        self.api_key = token
+        return token
 
     def call_mcp_tool(
         self,
@@ -341,7 +404,12 @@ class VelyrionClient:
             code = data["error"].get("code")
             msg = data["error"].get("message", "MCP error")
             if code == -32004:
-                raise ApprovalRequiredException(msg, event_id=data["error"].get("data", {}).get("approval_id", ""))
+                err_data = data["error"].get("data", {})
+                raise ApprovalRequiredException(
+                    msg,
+                    event_id=err_data.get("event_id", err_data.get("approval_id", "")),
+                    approval_id=err_data.get("approval_id", ""),
+                )
             raise ActionBlockedException(msg)
         return data.get("result", data)
 
@@ -2116,7 +2184,10 @@ class AsyncVelyrionClient:
     def _headers(self) -> dict[str, str]:
         h: dict[str, str] = {"Content-Type": "application/json"}
         if self.api_key:
-            h["x-api-key"] = self.api_key
+            if self.api_key.startswith("vlr_sk_"):
+                h["x-api-key"] = self.api_key
+            else:
+                h["Authorization"] = f"Bearer {self.api_key}"
         return h
 
     async def _get_client(self) -> "httpx.AsyncClient":

@@ -116,7 +116,7 @@ export default function HeatmapPage() {
           </div>
           <div className="hm-grid-wrap">
             {/* Month labels */}
-            <div className="hm-month-row">
+            <div className="hm-month-row" style={{ gridTemplateColumns: `repeat(${weeks.length}, 1fr)` }}>
               {monthLabels.map((m, i) => (
                 <div key={i} className="hm-month-label" style={{ gridColumn: m.col + 1 }}>{m.month}</div>
               ))}

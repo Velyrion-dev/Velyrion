@@ -53,12 +53,37 @@ def test_governed_fail_closed_blocks_when_unreachable():
 def test_pre_check_raises_approval_required_on_hitl():
     resp = MagicMock()
     resp.status_code = 201
-    resp.json.return_value = {"event_id": "evt-1", "risk_level": "MEDIUM", "human_in_loop": True}
+    resp.json.return_value = {
+        "event_id": "evt-1",
+        "approval_id": "req-99",
+        "risk_level": "MEDIUM",
+        "human_in_loop": True,
+    }
 
     client = Velyrion(api_url="https://api.example.com", api_key="vlr_sk_test")
     with patch("velyrion.client.requests.request", return_value=resp):
         try:
-            client.pre_check("ag-1", "Wire money", "wire_transfer")
+            client.pre_check("ag-1", "Issue refund", "issue_refund")
             assert False, "Expected ApprovalRequiredException"
         except ApprovalRequiredException as exc:
             assert exc.event_id == "evt-1"
+            assert exc.approval_id == "req-99"
+
+
+def test_wait_for_approval_and_workload_token_exchange():
+    pending_resp = MagicMock(status_code=200)
+    pending_resp.json.return_value = {"request_id": "req-99", "status": "PENDING", "decided": False, "approved": False}
+    approved_resp = MagicMock(status_code=200)
+    approved_resp.json.return_value = {"request_id": "req-99", "status": "APPROVED", "decided": True, "approved": True}
+    ex_resp = MagicMock(status_code=200)
+    ex_resp.json.return_value = {"access_token": "eyJ_workload_jwt"}
+
+    client = Velyrion(api_url="https://api.example.com")
+    with patch("velyrion.client.requests.request", return_value=ex_resp):
+        tok = client.exchange_workload_token(assertion="oidc.jwt.here", org_slug="my-org")
+        assert tok == "eyJ_workload_jwt"
+        assert client._headers["Authorization"] == "Bearer eyJ_workload_jwt"
+
+    with patch("velyrion.client.requests.request", side_effect=[pending_resp, approved_resp]):
+        res = client.wait_for_approval("req-99", poll_interval=0.01, timeout=2.0)
+        assert res["approved"] is True

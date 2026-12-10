@@ -41,10 +41,12 @@ export default function LoginPage() {
     setLoading(true);
     try {
       // Call our Next.js API proxy (same-origin, no CORS issues)
+      const signal = typeof AbortSignal !== "undefined" && "timeout" in AbortSignal ? AbortSignal.timeout(25000) : undefined;
       const res = await fetch("/api/auth/google", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ credential: credentialResponse.credential }),
+        signal,
       });
       
       // Read as text first to handle non-JSON responses
@@ -67,10 +69,11 @@ export default function LoginPage() {
       localStorage.setItem("velyrion_access_token", data.access_token as string);
       localStorage.setItem("velyrion_refresh_token", data.refresh_token as string);
       localStorage.setItem("velyrion_user", JSON.stringify(data.user));
-      router.push("/dashboard");
-      window.location.reload();
+      window.location.assign("/dashboard");
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : String(err);
+      const msg = err instanceof Error && err.name === "TimeoutError"
+        ? "Google sign-in timed out — please retry."
+        : err instanceof Error ? err.message : String(err);
       setError(`Google sign-in error: ${msg}`);
     } finally {
       setLoading(false);

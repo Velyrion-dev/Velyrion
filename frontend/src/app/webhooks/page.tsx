@@ -21,7 +21,7 @@ const CHANNELS = [
   { value: "custom", label: "Custom URL", icon: "", color: "#6366F1" },
 ];
 
-const EVENT_TYPES = ["VIOLATION", "INCIDENT", "ANOMALY", "HITL_REQUIRED"];
+const EVENT_TYPES = ["VIOLATION", "INCIDENT", "ANOMALY", "HITL_REQUIRED", "RESOLUTION"];
 const SEVERITIES = ["CRITICAL", "HIGH", "MEDIUM", "LOW"];
 
 export default function WebhooksPage() {
@@ -75,6 +75,12 @@ export default function WebhooksPage() {
         )}
       </div>
 
+      {!canManageWebhooks && (
+        <div style={{ padding: "8px 14px", background: "rgba(100,116,139,0.1)", border: "1px solid rgba(100,116,139,0.2)", borderRadius: 6, marginBottom: 16, fontSize: 12, color: "var(--text-muted)" }}>
+          Viewer / Operator mode: Read-only access to webhook destinations. Creating, testing, or deleting webhooks requires Administrator privileges.
+        </div>
+      )}
+
       {showForm && canManageWebhooks && <WebhookForm onDone={() => { setShowForm(false); reload(); }} />}
 
       {/* Webhook Cards */}
@@ -86,7 +92,12 @@ export default function WebhooksPage() {
         <div className="card" style={{ padding: 60, textAlign: "center", color: "var(--text-muted)" }}>
           <WebhookIcon style={{ width: 44, height: 44, margin: "0 auto 14px", opacity: 0.5 }} />
           <h3>No webhooks configured</h3>
-          <p>Add a Slack, PagerDuty, or custom webhook to receive real-time governance alerts</p>
+          <p style={{ marginBottom: canManageWebhooks ? 16 : 0 }}>Add a Slack, PagerDuty, or custom webhook to receive real-time governance alerts</p>
+          {canManageWebhooks && (
+            <button className="btn btn-primary btn-sm" onClick={() => setShowForm(true)}>
+              + Configure First Webhook
+            </button>
+          )}
         </div>
       ) : (
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16, marginBottom: 24 }}>

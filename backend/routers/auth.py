@@ -215,7 +215,7 @@ async def google_auth(req: GoogleAuthRequest, db: AsyncSession = Depends(get_db)
     """
     # Step 1: Verify the Google ID token
     try:
-        async with httpx.AsyncClient() as client:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(10.0, connect=5.0)) as client:
             r = await client.get(
                 f"https://oauth2.googleapis.com/tokeninfo?id_token={req.credential}"
             )
