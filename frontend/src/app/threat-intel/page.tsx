@@ -51,19 +51,34 @@ export default function ThreatIntelPage() {
   const [hourlyCounts, setHourlyCounts] = useState<number[]>(Array(24).fill(0));
   const [selectedPattern, setSelectedPattern] = useState<ThreatPattern | null>(null);
   const [hasTelemetry, setHasTelemetry] = useState<boolean>(false);
+  const [error, setError] = useState<string | null>(null);
 
   const loadData = useCallback(async () => {
     setLoading(true);
+    setError(null);
     try {
-      const [backendPatterns, backendFeed, backendHourly, dashStats] = await Promise.all([
-        api.getThreatPatterns().catch(() => []),
-        api.getThreatFeed(30).catch(() => []),
-        api.getThreatHourly().catch(() => ({ hours: Array(24).fill(0) })),
-        api.getStats().catch(() => null),
+      const results = await Promise.allSettled([
+        api.getThreatPatterns(),
+        api.getThreatFeed(30),
+        api.getThreatHourly(),
+        api.getStats(),
       ]);
+      const backendPatterns = results[0].status === "fulfilled" ? results[0].value : [];
+      const backendFeed = results[1].status === "fulfilled" ? results[1].value : [];
+      const backendHourly = results[2].status === "fulfilled" ? results[2].value : { hours: Array(24).fill(0) };
+      const dashStats = results[3].status === "fulfilled" ? results[3].value : null;
+
+      if (results.every(r => r.status === "rejected")) {
+        const firstErr = results[0] as PromiseRejectedResult;
+        setError(firstErr.reason instanceof Error ? firstErr.reason.message : "Failed to load threat intelligence");
+      }
+
       if (dashStats) {
         setHasTelemetry(dashStats.total_agents > 0 || dashStats.total_events > 0);
       }
+
+      const needsFallback = !backendPatterns || backendPatterns.length === 0 || !backendFeed || backendFeed.length === 0;
+      const vList = needsFallback ? await api.getViolations(100).catch(() => []) : [];
 
       if (backendPatterns && backendPatterns.length > 0) {
         const mapped: ThreatPattern[] = backendPatterns.map(p => ({
@@ -79,8 +94,6 @@ export default function ThreatIntelPage() {
         }));
         setPatterns(mapped);
       } else {
-        // Fallback to violation parsing if patterns table is empty
-        const vList = await api.getViolations(100).catch(() => []);
         const pMap: Record<string, ThreatPattern> = {};
         vList.forEach(v => {
           const k = v.violation_type;
@@ -115,9 +128,8 @@ export default function ThreatIntelPage() {
           }))
         );
       } else {
-        const vList = await api.getViolations(20).catch(() => []);
         setFeed(
-          vList.map(v => ({
+          vList.slice(0, 20).map(v => ({
             timestamp: v.timestamp,
             type: v.violation_type,
             agent: v.agent_id,
@@ -131,7 +143,7 @@ export default function ThreatIntelPage() {
         setHourlyCounts(backendHourly.hours);
       }
     } catch (e) {
-      console.error("Threat intel fetch error:", e);
+      setError(e instanceof Error ? e.message : "Threat intel fetch error");
     } finally {
       setLoading(false);
     }
@@ -204,6 +216,13 @@ export default function ThreatIntelPage() {
           </div>
         </div>
       </div>
+
+      {error && (
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, padding: "10px 14px", borderRadius: 8, background: "rgba(239,68,68,0.08)", border: "1px solid rgba(239,68,68,0.25)", color: "var(--accent-red)", fontSize: 13 }}>
+          <span>{error}</span>
+          <button className="btn btn-secondary btn-sm" onClick={() => loadData()}>Retry</button>
+        </div>
+      )}
 
       {/* KPIs */}
       <div className="an-kpi-row" style={{ gridTemplateColumns: "repeat(4, 1fr)" }}>

@@ -81,6 +81,8 @@ async function fetchData<T>(path: string): Promise<T | null> {
 export default function LiveFeedPage() {
   const [events, setEvents] = useState<LiveEvent[]>([]);
   const [connected, setConnected] = useState(false);
+  const [wsState, setWsState] = useState<"CONNECTING" | "CONNECTED" | "STANDBY" | "AUTH_REQUIRED">("CONNECTING");
+  const [reconnectTrigger, setReconnectTrigger] = useState(0);
   const [chain, setChain] = useState<ChainEntry[]>([]);
   const [predictions, setPredictions] = useState<Prediction[]>([]);
   const [predictionsLoaded, setPredictionsLoaded] = useState(false);
@@ -99,24 +101,64 @@ export default function LiveFeedPage() {
     fetchData<typeof chainStatus>("/api/audit/verify").then((d) => { if (d) setChainStatus(d); });
   }, []);
 
-  // WebSocket connection
+  // Seed initial events via HTTP snapshot + WebSocket live stream with bounded backoff
   useEffect(() => {
     if (typeof window === "undefined") return;
     let ws: WebSocket | null = null;
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
     let alive = true;
+    let attempts = 0;
+
+    // Seed initial recent audit events via REST so feed works even if WS is warming up
+    fetchData<{ event_id: string; agent_id: string; timestamp: string; tool_used: string; task_description: string; risk_level: string }[]>("/api/events?limit=25")
+      .then((recent) => {
+        if (!alive || !Array.isArray(recent) || recent.length === 0) return;
+        setEvents((prev) => {
+          if (prev.length > 0) return prev;
+          return recent.map((ev) => ({
+            type: "AUDIT_EVENT",
+            timestamp: ev.timestamp,
+            data: {
+              event_id: ev.event_id,
+              agent_id: ev.agent_id,
+              tool_used: ev.tool_used,
+              task_description: ev.task_description,
+              risk_level: ev.risk_level,
+            },
+          }));
+        });
+      })
+      .catch(() => { /* ignore initial seed failure */ });
 
     function connect() {
       if (!alive) return;
+      const token = getToken();
+      if (!token) {
+        setConnected(false);
+        setWsState("AUTH_REQUIRED");
+        return;
+      }
+      setWsState("CONNECTING");
       try {
-        const token = getToken();
-        const wsUrl = token ? `${WS_BASE}?token=${encodeURIComponent(token)}` : WS_BASE;
+        const wsUrl = `${WS_BASE}?token=${encodeURIComponent(token)}`;
         ws = new WebSocket(wsUrl);
         wsRef.current = ws;
-        ws.onopen = () => { setConnected(true); setError(null); };
+        ws.onopen = () => {
+          attempts = 0;
+          setConnected(true);
+          setWsState("CONNECTED");
+          setError(null);
+        };
         ws.onclose = () => {
           setConnected(false);
-          if (alive) reconnectTimer = setTimeout(connect, 3000);
+          if (!alive) return;
+          attempts += 1;
+          if (attempts >= 5) {
+            setWsState("STANDBY");
+            return;
+          }
+          const delay = Math.min(3000 * Math.pow(2, attempts - 1), 30000);
+          reconnectTimer = setTimeout(connect, delay);
         };
         ws.onerror = () => { try { ws?.close(); } catch (_e) { /* */ } };
         ws.onmessage = (msg) => {
@@ -128,7 +170,7 @@ export default function LiveFeedPage() {
         };
       } catch (_e) {
         setConnected(false);
-        if (alive) reconnectTimer = setTimeout(connect, 5000);
+        setWsState("STANDBY");
       }
     }
     connect();
@@ -141,7 +183,7 @@ export default function LiveFeedPage() {
       if (reconnectTimer) clearTimeout(reconnectTimer);
       try { ws?.close(); } catch (_e) { /* */ }
     };
-  }, []);
+  }, [reconnectTrigger]);
 
   // Auto-scroll
   useEffect(() => {
@@ -169,13 +211,30 @@ export default function LiveFeedPage() {
 
       {/* Connection Status + Controls */}
       <div style={{ display: "flex", gap: 12, marginBottom: 20, flexWrap: "wrap" }}>
-        <div className="stat-card" style={{ flex: "1 1 200px", padding: "14px 20px" }}>
-          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            <span className={`pulse-dot ${connected ? "pulse-green" : "pulse-red"}`} />
-            <span style={{ fontWeight: 700, fontSize: 13 }}>{connected ? "CONNECTED" : "RECONNECTING..."}</span>
+        <div className="stat-card" style={{ flex: "1 1 240px", padding: "14px 20px" }}>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <span className={`pulse-dot ${connected ? "pulse-green" : "pulse-red"}`} />
+              <span style={{ fontWeight: 700, fontSize: 13 }}>
+                {wsState === "CONNECTED"
+                  ? "CONNECTED"
+                  : wsState === "CONNECTING"
+                  ? "CONNECTING STREAM..."
+                  : wsState === "AUTH_REQUIRED"
+                  ? "SIGN IN REQUIRED"
+                  : "HTTP SNAPSHOT MODE"}
+              </span>
+            </div>
+            {wsState === "STANDBY" && (
+              <button className="btn btn-secondary btn-sm" onClick={() => setReconnectTrigger((n) => n + 1)}>
+                Reconnect Stream
+              </button>
+            )}
           </div>
           <div style={{ fontSize: 11, color: "var(--text-muted)", marginTop: 4 }}>
-            WebSocket · {events.length} events received
+            {wsState === "STANDBY"
+              ? `Live socket unavailable — showing ${events.length} REST snapshot event(s)`
+              : `WebSocket · ${events.length} events received`}
           </div>
         </div>
         <button

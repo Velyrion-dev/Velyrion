@@ -16,7 +16,9 @@ from auth import get_current_user
 from schemas import EventCreate
 from routers.user_scope import get_user_org_id, get_user_agent_ids, require_operator_access
 from routers.events import _authorize_event_ingestion, _attach_org_chain_hash
+from routers.policies import ensure_org_default_policies, evaluate_policy_rows
 from engines.permission_engine import check_permissions, has_critical_violation, has_blocking_violation
+from engines.incident_engine import create_incident
 from engines.security_firewall import (
     redact_sensitive_data,
     scan_prompt_and_tool_injection,
@@ -207,7 +209,70 @@ async def mcp_jsonrpc_gateway(
             action_taken="BLOCKED",
         ))
 
-    if violations and (has_critical_violation(violations) or has_blocking_violation(violations)):
+    # Evaluate declarative org GovernancePolicy rules (full parity with REST /api/agent/event)
+    policy_rows = await ensure_org_default_policies(db, agent.org_id)
+    existing_types = {v.violation_type for v in violations}
+    policy_hitl_reason = ""
+    policy_evals = evaluate_policy_rows(policy_rows, {
+        "agent_id": agent.agent_id,
+        "tool": tool_name,
+        "task": ev.task_description,
+        "confidence": 1.0,
+        "tokens": 0,
+        "duration_ms": 0,
+        "cost_usd": 0.0,
+        "allowed_tools": agent.allowed_tools or [],
+        "allowed_data_sources": agent.allowed_data_sources or [],
+        "max_token_budget": agent.max_token_budget,
+        "actions_last_hour": 0,
+    })
+    for pv in policy_evals:
+        act = pv.action.upper()
+        if act == "REQUIRE_APPROVAL":
+            if not policy_hitl_reason:
+                policy_hitl_reason = f"Policy '{pv.rule_name}': {pv.message}"
+            continue
+        if act in ("BLOCK", "KILL", "WARN", "THROTTLE"):
+            vtype = f"POLICY_{pv.rule_name.upper().replace(' ', '_')[:64]}"
+            if "tool" in pv.rule_name.lower() and "TOOL_PERMISSION_DENIED" in existing_types:
+                continue
+            sev = RiskLevel.CRITICAL if act == "KILL" else (
+                RiskLevel.HIGH if pv.severity.upper() == "HIGH" else RiskLevel.MEDIUM
+            )
+            violations.append(Violation(
+                agent_id=agent.agent_id,
+                violation_type=vtype,
+                description=f"[{pv.policy_file}] {pv.message or pv.rule_name}",
+                severity=sev,
+                action_taken="BLOCKED" if act in ("BLOCK", "KILL") else "FLAGGED",
+            ))
+
+    if violations and has_critical_violation(violations):
+        for v in violations:
+            db.add(v)
+        agent.total_violations += len(violations)
+        incident = await create_incident(
+            db, agent, violations[0].violation_type,
+            {"task": ev.task_description, "tool": tool_name, "protocol": "mcp"},
+        )
+        await dispatch_alert(
+            db, AlertType.INCIDENT, agent.agent_id,
+            f"CRITICAL MCP violation — agent locked. Incident: {incident.incident_id}",
+            RiskLevel.CRITICAL, "PROCESS_TERMINATED + AGENT_LOCKED",
+            "Review incident and manually unlock agent",
+        )
+        await db.commit()
+        return {
+            "jsonrpc": "2.0",
+            "id": req.id,
+            "error": {
+                "code": -32003,
+                "message": f"CRITICAL MCP violation — agent locked. Incident: {incident.incident_id}",
+                "data": {"violation_type": violations[0].violation_type, "redacted_fields": redaction_tags},
+            },
+        }
+
+    if violations and has_blocking_violation(violations):
         for v in violations:
             db.add(v)
         agent.total_violations += len(violations)
@@ -227,25 +292,62 @@ async def mcp_jsonrpc_gateway(
             },
         }
 
-    # Check HITL triggers
-    hitl_required = any(t.lower() in tool_name.lower() for t in (agent.requires_human_approval_for or []))
+    # Check HITL triggers (GovernancePolicy REQUIRE_APPROVAL or agent.requires_human_approval_for)
+    hitl_required = bool(policy_hitl_reason) or any(
+        t.lower() in tool_name.lower() for t in (agent.requires_human_approval_for or [])
+    )
     if hitl_required:
+        reason = policy_hitl_reason or f"MCP tool '{tool_name}' requires human approval"
         approval = ApprovalRequest(
             agent_id=agent.agent_id,
             task_description=f"MCP tools/call {tool_name}",
             action_context=clean_args[:200],
-            reason=f"MCP tool '{tool_name}' requires human approval",
+            reason=reason,
             status=ApprovalStatus.PENDING,
         )
         db.add(approval)
+        await db.flush()
+        await dispatch_alert(
+            db, AlertType.HITL_REQUIRED, agent.agent_id,
+            f"MCP human approval required: {reason}",
+            RiskLevel.MEDIUM, "PAUSED_PENDING_APPROVAL",
+            "Review and approve/reject pending MCP tool call",
+        )
+        audit = AuditLog(
+            agent_id=agent.agent_id,
+            agent_name=agent.agent_name,
+            task_description=f"MCP tools/call {tool_name}",
+            tool_used=tool_name,
+            input_data=clean_args[:1000],
+            output_data="PAUSED_PENDING_APPROVAL",
+            human_in_loop=True,
+            risk_level=RiskLevel.MEDIUM,
+        )
+        db.add(audit)
+        await db.flush()
+        await _attach_org_chain_hash(db, audit, agent)
         await db.commit()
+        receipt = sign_decision_receipt({
+            "decision": "REQUIRE_APPROVAL",
+            "protocol": "mcp",
+            "event_id": audit.event_id,
+            "approval_id": approval.request_id,
+            "agent_id": agent.agent_id,
+            "tool_used": tool_name,
+            "event_hash": audit.event_hash,
+            "redacted_fields": redaction_tags,
+        })
         return {
             "jsonrpc": "2.0",
             "id": req.id,
             "error": {
                 "code": -32004,
                 "message": "Human-in-the-loop approval required before executing MCP tool",
-                "data": {"approval_id": approval.request_id},
+                "data": {
+                    "approval_id": approval.request_id,
+                    "event_id": audit.event_id,
+                    "velyrion_receipt": receipt,
+                },
             },
         }
 

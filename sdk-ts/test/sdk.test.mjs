@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
-import { Velyrion, ActionBlockedError } from "../dist/index.js";
+import { Velyrion, ActionBlockedError, ApprovalRequiredError } from "../dist/index.js";
 
 test("offline Ed25519 decision receipt verification succeeds and rejects tampering", async () => {
   const { publicKey, privateKey } = crypto.generateKeyPairSync("ed25519");
@@ -34,4 +34,35 @@ test("fail-closed guard prevents wrapped execution when gateway is unreachable",
 
   await assert.rejects(() => protectedTool(), ActionBlockedError);
   assert.equal(ran, false, "Wrapped side effect must NOT execute when pre-check fails closed");
+});
+
+test("ApprovalRequiredError preserves approvalId and waitForApproval polls until approved", async () => {
+  const err = new ApprovalRequiredError("Refund needs review", "evt-1", "req-42");
+  assert.equal(err.approvalId, "req-42");
+
+  const origFetch = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = async (url) => {
+    calls += 1;
+    if (String(url).includes("/api/auth/workload")) {
+      return new Response(JSON.stringify({ access_token: "workload_jwt_tok" }), { status: 200 });
+    }
+    const approved = calls >= 3;
+    return new Response(JSON.stringify({
+      request_id: "req-42",
+      agent_id: "agt-1",
+      status: approved ? "APPROVED" : "PENDING",
+      decided: approved,
+      approved,
+    }), { status: 200 });
+  };
+  try {
+    const v = new Velyrion({ apiKey: "", apiUrl: "https://api.example.com" });
+    const tok = await v.exchangeWorkloadToken({ assertion: "oidc.assertion", orgSlug: "demo" });
+    assert.equal(tok, "workload_jwt_tok");
+    const status = await v.waitForApproval("req-42", { pollIntervalMs: 5, timeoutMs: 1000 });
+    assert.equal(status.approved, true);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
 });

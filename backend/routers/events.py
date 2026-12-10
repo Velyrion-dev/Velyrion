@@ -82,6 +82,8 @@ async def _authorize_event_ingestion(request: Request, db: AsyncSession) -> tupl
         token = auth_hdr[7:].strip()
         try:
             payload = decode_token(token)
+            if payload.get("type") == "workload" and payload.get("org_id"):
+                return str(payload["org_id"]), None
             if payload.get("type") == "access" and payload.get("sub"):
                 user = await db.get(User, payload["sub"])
                 if user:
@@ -300,6 +302,7 @@ async def ingest_event(
         hitl_required = True
         hitl_reason = f"Confidence score ({event.confidence_score}) below 0.5 threshold"
 
+    approval_id: str | None = None
     if hitl_required:
         approval = ApprovalRequest(
             agent_id=agent.agent_id,
@@ -309,6 +312,8 @@ async def ingest_event(
             status=ApprovalStatus.PENDING,
         )
         db.add(approval)
+        await db.flush()
+        approval_id = approval.request_id
         await dispatch_alert(
             db, AlertType.HITL_REQUIRED, agent.agent_id,
             f"Human approval required: {hitl_reason}",
@@ -369,11 +374,14 @@ async def ingest_event(
         "event_id": audit.event_id,
         "agent_id": agent.agent_id,
         "org_id": agent.org_id,
+        "approval_id": approval_id,
         "tool_used": audit.tool_used,
         "risk_level": audit.risk_level.value if hasattr(audit.risk_level, "value") else str(audit.risk_level),
         "event_hash": audit.event_hash,
         "redacted_fields": redacted_tags,
     })
+    setattr(audit, "approval_id", approval_id)
+    setattr(audit, "approval_status", "PENDING" if approval_id else None)
     setattr(audit, "decision_receipt", receipt)
     setattr(audit, "redacted_fields", redacted_tags)
 

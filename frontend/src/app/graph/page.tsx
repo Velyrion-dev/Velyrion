@@ -109,7 +109,7 @@ export default function GraphPage() {
       </div>
 
       {/* Overview Stats */}
-      <div className="stats-grid" style={{ marginBottom: 20 }}>
+      <div className="stats-grid stats-grid-4" style={{ marginBottom: 20 }}>
         <div className="stat-card blue">
           <div className="stat-label">Agent Nodes</div>
           <div className="stat-value">{agentNodes.length}</div>

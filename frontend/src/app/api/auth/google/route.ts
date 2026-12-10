@@ -9,10 +9,15 @@ export async function POST(req: NextRequest) {
   try {
     const json = await req.json();
     
+    const signal = typeof AbortSignal !== "undefined" && "timeout" in AbortSignal
+      ? AbortSignal.timeout(25000)
+      : undefined;
+
     const res = await fetch(`${BACKEND}/api/auth/google`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(json),
+      signal,
     });
 
     const text = await res.text();
@@ -27,6 +32,9 @@ export async function POST(req: NextRequest) {
       );
     }
   } catch (e) {
+    if (e instanceof Error && (e.name === "TimeoutError" || e.name === "AbortError")) {
+      return NextResponse.json({ detail: "Authentication service timed out — please retry." }, { status: 504 });
+    }
     const msg = e instanceof Error ? e.message : String(e);
     return NextResponse.json({ detail: `Proxy error: ${msg}` }, { status: 502 });
   }

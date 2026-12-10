@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import { api, Agent } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import {
@@ -141,6 +142,23 @@ export default function ComparePage() {
           </select>
         </div>
       </div>
+
+      {/* Empty state when fewer than 2 agents exist */}
+      {agents.length < 2 && (
+        <div className="card" style={{ padding: "40px 24px", textAlign: "center" }}>
+          <Cpu style={{ width: 36, height: 36, color: "var(--accent-cyan)", margin: "0 auto 12px" }} />
+          <h3 style={{ margin: "0 0 6px", fontSize: 16 }}>
+            {agents.length === 0 ? "No Agents Registered Yet" : "Need One More Agent to Compare"}
+          </h3>
+          <p style={{ fontSize: 13, color: "var(--text-muted)", maxWidth: 460, margin: "0 auto 16px" }}>
+            Register at least two agents in your organization to compare throughput, violation rate, token efficiency, and cost-per-action side-by-side.
+          </p>
+          <div style={{ display: "flex", justifyContent: "center", gap: 10, flexWrap: "wrap" }}>
+            <Link href="/connect" className="btn btn-primary btn-sm">Connect Agent</Link>
+            <Link href="/agents" className="btn btn-ghost btn-sm">View Fleet Registry</Link>
+          </div>
+        </div>
+      )}
 
       {/* Score Banner */}
       {a && b && (

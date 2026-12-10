@@ -34,41 +34,55 @@ async def _gather_evidence_summary(
     org_id: str | None = None,
     agent_ids: list[str] | None = None,
 ) -> dict[str, int]:
-    """Collect org/agent-scoped telemetry counts for compliance traceability."""
-    if agent_ids is not None:
-        if agent_ids:
-            agent_count = (await db.execute(select(func.count()).select_from(Agent).where(Agent.agent_id.in_(agent_ids)))).scalar() or 0
-            event_count = (await db.execute(select(func.count()).select_from(AuditLog).where(AuditLog.agent_id.in_(agent_ids)))).scalar() or 0
-            violation_count = (await db.execute(select(func.count()).select_from(Violation).where(Violation.agent_id.in_(agent_ids)))).scalar() or 0
-            anomaly_count = (await db.execute(select(func.count()).select_from(Anomaly).where(Anomaly.agent_id.in_(agent_ids)))).scalar() or 0
-            incident_count = (await db.execute(select(func.count()).select_from(Incident).where(Incident.agent_id.in_(agent_ids)))).scalar() or 0
-            approval_count = (await db.execute(select(func.count()).select_from(ApprovalRequest).where(ApprovalRequest.agent_id.in_(agent_ids)))).scalar() or 0
-        else:
-            agent_count = event_count = violation_count = anomaly_count = incident_count = approval_count = 0
-    else:
-        agent_count = (await db.execute(select(func.count()).select_from(Agent))).scalar() or 0
-        event_count = (await db.execute(select(func.count()).select_from(AuditLog))).scalar() or 0
-        violation_count = (await db.execute(select(func.count()).select_from(Violation))).scalar() or 0
-        anomaly_count = (await db.execute(select(func.count()).select_from(Anomaly))).scalar() or 0
-        incident_count = (await db.execute(select(func.count()).select_from(Incident))).scalar() or 0
-        approval_count = (await db.execute(select(func.count()).select_from(ApprovalRequest))).scalar() or 0
+    """Collect org/agent-scoped telemetry counts in a single DB round-trip."""
+    policy_filter = (GovernancePolicy.org_id == org_id) if org_id else GovernancePolicy.org_id.is_(None)
+    webhook_filter = (WebhookEndpoint.org_id == org_id) if org_id else WebhookEndpoint.org_id.is_(None)
+    policy_sub = select(func.count()).select_from(GovernancePolicy).where(policy_filter, GovernancePolicy.enabled == True).scalar_subquery()
+    webhook_sub = select(func.count()).select_from(WebhookEndpoint).where(webhook_filter, WebhookEndpoint.enabled == True).scalar_subquery()
 
-    if org_id:
-        policy_count = (await db.execute(select(func.count()).select_from(GovernancePolicy).where(GovernancePolicy.org_id == org_id, GovernancePolicy.enabled == True))).scalar() or 0
-        webhook_count = (await db.execute(select(func.count()).select_from(WebhookEndpoint).where(WebhookEndpoint.org_id == org_id, WebhookEndpoint.enabled == True))).scalar() or 0
-    else:
-        policy_count = (await db.execute(select(func.count()).select_from(GovernancePolicy).where(GovernancePolicy.org_id.is_(None), GovernancePolicy.enabled == True))).scalar() or 0
-        webhook_count = (await db.execute(select(func.count()).select_from(WebhookEndpoint).where(WebhookEndpoint.org_id.is_(None), WebhookEndpoint.enabled == True))).scalar() or 0
+    if agent_ids is not None and len(agent_ids) == 0:
+        row = (await db.execute(select(policy_sub, webhook_sub))).one()
+        return {
+            "agents": 0,
+            "events": 0,
+            "violations": 0,
+            "anomalies": 0,
+            "incidents": 0,
+            "approvals": 0,
+            "policies": int(row[0] or 0),
+            "webhooks": int(row[1] or 0),
+        }
+
+    def _count(model):
+        q = select(func.count()).select_from(model)
+        if agent_ids is not None:
+            q = q.where(model.agent_id.in_(agent_ids))
+        return q.scalar_subquery()
+
+    row = (
+        await db.execute(
+            select(
+                _count(Agent),
+                _count(AuditLog),
+                _count(Violation),
+                _count(Anomaly),
+                _count(Incident),
+                _count(ApprovalRequest),
+                policy_sub,
+                webhook_sub,
+            )
+        )
+    ).one()
 
     return {
-        "agents": agent_count,
-        "events": event_count,
-        "violations": violation_count,
-        "anomalies": anomaly_count,
-        "incidents": incident_count,
-        "approvals": approval_count,
-        "policies": policy_count,
-        "webhooks": webhook_count,
+        "agents": int(row[0] or 0),
+        "events": int(row[1] or 0),
+        "violations": int(row[2] or 0),
+        "anomalies": int(row[3] or 0),
+        "incidents": int(row[4] or 0),
+        "approvals": int(row[5] or 0),
+        "policies": int(row[6] or 0),
+        "webhooks": int(row[7] or 0),
     }
 
 
@@ -77,6 +91,7 @@ async def assess_compliance(
     org_id: str | None = None,
     agent_ids: list[str] | None = None,
     evidence: dict[str, int] | None = None,
+    force_persist: bool = True,
 ):
     """Run compliance assessment against all regulations using org-scoped platform telemetry."""
     if evidence is None:
@@ -334,21 +349,39 @@ async def assess_compliance(
         },
     ]
 
+    computed = []
+    for reg in regulations:
+        compliant = sum(1 for r in reg["requirements"] if r["status"] == "compliant")
+        rate = round((compliant / len(reg["requirements"])) * 100)
+        computed.append((reg["regulation_id"], reg["regulation_name"], rate, reg["requirements"]))
+
+    existing_stmt = select(RegulatoryAssessment).where(
+        (RegulatoryAssessment.org_id == org_id) if org_id else RegulatoryAssessment.org_id.is_(None)
+    )
+    if not force_persist:
+        existing_rows = (await db.execute(existing_stmt)).scalars().all()
+        existing_by_id = {row.regulation_id: row for row in existing_rows}
+        if len(existing_by_id) == len(computed) and all(
+            reg_id in existing_by_id
+            and existing_by_id[reg_id].compliance_rate == rate
+            and existing_by_id[reg_id].requirements == reqs
+            for reg_id, _name, rate, reqs in computed
+        ):
+            return [existing_by_id[reg_id] for reg_id, _name, _rate, _reqs in computed]
+
     if org_id:
         await db.execute(delete(RegulatoryAssessment).where(RegulatoryAssessment.org_id == org_id))
     else:
         await db.execute(delete(RegulatoryAssessment).where(RegulatoryAssessment.org_id.is_(None)))
 
     results = []
-    for reg in regulations:
-        compliant = sum(1 for r in reg["requirements"] if r["status"] == "compliant")
-        rate = round((compliant / len(reg["requirements"])) * 100)
+    for reg_id, reg_name, rate, reqs in computed:
         assessment = RegulatoryAssessment(
             org_id=org_id,
-            regulation_id=reg["regulation_id"],
-            regulation_name=reg["regulation_name"],
+            regulation_id=reg_id,
+            regulation_name=reg_name,
             compliance_rate=rate,
-            requirements=reg["requirements"],
+            requirements=reqs,
         )
         db.add(assessment)
         results.append(assessment)
@@ -383,8 +416,8 @@ async def list_assessments(user: User = Depends(get_current_user), db: AsyncSess
     evidence = await _gather_evidence_summary(db, org_id=org_id, agent_ids=agent_ids)
     tenant_scope = org_id or f"personal:{user.user_id}"
 
-    # Always return fresh org-scoped compliance rates so Dashboard and Regulatory Autopilot stay 100% identical
-    assessments = await assess_compliance(db, org_id=org_id, agent_ids=agent_ids, evidence=evidence)
+    # Reuse persisted rows when evidence hasn't changed; avoids redundant DELETE+INSERT writes on every read
+    assessments = await assess_compliance(db, org_id=org_id, agent_ids=agent_ids, evidence=evidence, force_persist=False)
     return [_serialize_assessment(a, tenant_scope, evidence) for a in assessments]
 
 

@@ -21,9 +21,12 @@ async function fetchAPI<T>(path: string, options?: RequestInit, isRetry = false)
   };
   if (token) headers["Authorization"] = `Bearer ${token}`;
 
+  const signal = options?.signal ?? (typeof AbortSignal !== "undefined" && "timeout" in AbortSignal ? AbortSignal.timeout(15000) : undefined);
+
   const res = await fetch(`${API_BASE}${path}`, {
     ...options,
     headers,
+    signal,
   });
 
   if (!res.ok) {
@@ -33,10 +36,14 @@ async function fetchAPI<T>(path: string, options?: RequestInit, isRetry = false)
         if (!isRefreshing) {
           isRefreshing = true;
           try {
+            const refreshSignal = typeof AbortSignal !== "undefined" && "timeout" in AbortSignal
+              ? AbortSignal.timeout(15000)
+              : undefined;
             const refreshRes = await fetch(`${API_BASE}/api/auth/refresh`, {
               method: "POST",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({ refresh_token: refreshToken }),
+              signal: refreshSignal,
             });
             if (refreshRes.ok) {
               const data = await refreshRes.json();
@@ -321,6 +328,12 @@ export const api = {
     fetchAPI<{ chain_integrity: string; total_events: number; verified_events: number; merkle_root: string | null; broken_at: string | null; error: string | null }>("/api/audit/verify"),
   getAuditChain: (limit = 20) =>
     fetchAPI<{ event_id: string; timestamp: string; agent_id: string; agent_name: string; task: string; risk_level: string; event_hash: string; previous_hash: string; hash_linked: boolean }[]>(`/api/audit/chain?limit=${limit}`),
+
+  // ── Sample Multi-Cloud Evaluation Fleet ──
+  seedSampleFleet: () =>
+    fetchAPI<{ already_seeded: boolean; agents_created: number; agent_ids: string[] }>("/api/sandbox/sample-fleet", { method: "POST" }),
+  clearSampleFleet: () =>
+    fetchAPI<{ deleted: number }>("/api/sandbox/sample-fleet", { method: "DELETE" }),
 
   // ══════════════════════════════════════════════════════════════════════════════
   //  MOAT FEATURE APIs
@@ -674,6 +687,42 @@ export const mcpGatewayApi = {
       body: JSON.stringify({ text, mcp_tools }),
     }),
   listOtelTraces: (limit = 25) => fetchAPI<OtelTraceSummary[]>(`/api/otel/traces?limit=${limit}`),
+};
+
+// ── Workload Identity Federation (AWS / Azure / GCP OIDC) ──
+
+export interface WorkloadProviderItem {
+  provider_id: string;
+  org_id: string;
+  name: string;
+  cloud: string;
+  issuer: string;
+  audience: string;
+  jwks_url: string;
+  subject_pattern: string;
+  has_inline_jwks: boolean;
+  enabled: boolean;
+  created_at: string;
+}
+
+export const workloadApi = {
+  listProviders: () => fetchAPI<WorkloadProviderItem[]>("/api/workload-providers"),
+  createProvider: (data: {
+    name: string;
+    cloud: string;
+    issuer: string;
+    audience?: string;
+    jwks_url: string;
+    subject_pattern?: string;
+  }) =>
+    fetchAPI<WorkloadProviderItem>("/api/workload-providers", {
+      method: "POST",
+      body: JSON.stringify(data),
+    }),
+  deleteProvider: (providerId: string) =>
+    fetchAPI<{ deleted: boolean; provider_id: string }>(`/api/workload-providers/${providerId}`, {
+      method: "DELETE",
+    }),
 };
 
 // ── WebSocket URL ──

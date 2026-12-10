@@ -157,22 +157,22 @@ export default function McpGatewayPage() {
       </div>
 
       {/* Discovery Endpoints */}
-      <div className="card" style={{ padding: 18, marginBottom: 20, display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 12 }}>
-        <div>
+      <div className="card" style={{ padding: 18, marginBottom: 20, display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: 16 }}>
+        <div style={{ minWidth: 0 }}>
           <div style={{ fontSize: 11, fontWeight: 700, color: "var(--accent-cyan)", textTransform: "uppercase" }}>MCP JSON-RPC Gateway</div>
-          <code style={{ fontSize: 11 }}>{API_BASE}/api/mcp/rpc</code>
+          <code style={{ fontSize: 11, display: "block", marginTop: 4, overflowWrap: "anywhere", wordBreak: "break-word" }}>{API_BASE}/api/mcp/rpc</code>
         </div>
-        <div>
+        <div style={{ minWidth: 0 }}>
           <div style={{ fontSize: 11, fontWeight: 700, color: "var(--accent-green)", textTransform: "uppercase" }}>OpenTelemetry GenAI</div>
-          <code style={{ fontSize: 11 }}>{API_BASE}/api/otel/v1/traces</code>
+          <code style={{ fontSize: 11, display: "block", marginTop: 4, overflowWrap: "anywhere", wordBreak: "break-word" }}>{API_BASE}/api/otel/v1/traces</code>
         </div>
-        <div>
+        <div style={{ minWidth: 0 }}>
           <div style={{ fontSize: 11, fontWeight: 700, color: "var(--accent-purple)", textTransform: "uppercase" }}>Ed25519 JWKS</div>
-          <code style={{ fontSize: 11 }}>{API_BASE}/.well-known/jwks.json</code>
+          <code style={{ fontSize: 11, display: "block", marginTop: 4, overflowWrap: "anywhere", wordBreak: "break-word" }}>{API_BASE}/.well-known/jwks.json</code>
         </div>
-        <div>
+        <div style={{ minWidth: 0 }}>
           <div style={{ fontSize: 11, fontWeight: 700, color: "var(--accent-yellow)", textTransform: "uppercase" }}>Google A2A Agent Card</div>
-          <code style={{ fontSize: 11 }}>{API_BASE}/.well-known/agent-card.json</code>
+          <code style={{ fontSize: 11, display: "block", marginTop: 4, overflowWrap: "anywhere", wordBreak: "break-word" }}>{API_BASE}/.well-known/agent-card.json</code>
         </div>
       </div>
 

@@ -68,8 +68,9 @@ export default function PrivacyPage() {
         </ul>
       </section>
 
-      <section className="card" style={{ padding: 24, marginBottom: 24, overflowX: "auto" }}>
+      <section className="card" style={{ padding: 24, marginBottom: 24 }}>
         <h2 style={{ margin: "0 0 16px", fontSize: 18 }}>Per-Field Collection &amp; Retention Matrix</h2>
+        <div className="data-table-wrapper">
         <table className="data-table" style={{ width: "100%" }}>
           <thead>
             <tr>
@@ -94,6 +95,7 @@ export default function PrivacyPage() {
             ))}
           </tbody>
         </table>
+        </div>
       </section>
 
       <div style={{ display: "flex", gap: 16, fontSize: 13 }}>

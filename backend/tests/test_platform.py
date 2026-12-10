@@ -584,3 +584,180 @@ def test_websocket_isolation_and_neon_url_normalization():
     assert "channel_binding" not in cleaned
     assert "ssl=require" in cleaned
     assert cleaned.startswith("postgresql+asyncpg://")
+
+
+def test_multicloud_refund_hitl_resume_mcp_parity_workload_oidc_quota_and_sample_fleet():
+    """Verify refund pause+resume polling, MCP policy parity, Workload OIDC JWT exchange, org quota, and 1-click sample fleet."""
+    import base64
+    from datetime import datetime, timedelta, timezone
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    from cryptography.hazmat.primitives import serialization
+    from jose import jwt as jose_jwt
+    from models import Organization
+
+    def _b64u(n: int) -> str:
+        raw = n.to_bytes((n.bit_length() + 7) // 8, "big")
+        return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
+
+    async def scenario():
+        async with _client() as client:
+            r_signup = await client.post("/api/auth/signup", json={
+                "email": "cloud@corp.example.com",
+                "password": "Password123!",
+                "name": "Cloud Admin",
+            })
+            assert r_signup.status_code == 200, r_signup.text
+            tok = r_signup.json()["access_token"]
+            org_id = r_signup.json()["user"]["org"]["org_id"]
+
+            r_key = await client.post("/api/api-keys", headers=_auth_header(tok), json={"name": "aws-lambda"})
+            assert r_key.status_code == 201
+            secret_key = r_key.json()["secret_key"]
+
+            # 1. Register AWS & Azure refund agents
+            r_aws = await client.post("/api/agents", headers=_auth_header(tok), json={
+                "agent_name": "aws-billing-agent",
+                "department": "AWS",
+                "allowed_tools": ["read_invoice", "issue_refund"],
+                "max_token_budget": 100000,
+            })
+            assert r_aws.status_code == 201
+            aws_id = r_aws.json()["agent_id"]
+
+            r_az = await client.post("/api/agents", headers=_auth_header(tok), json={
+                "agent_name": "azure-support-agent",
+                "department": "Azure",
+                "allowed_tools": ["read_invoice", "issue_refund"],
+                "max_token_budget": 100000,
+            })
+            assert r_az.status_code == 201
+            az_id = r_az.json()["agent_id"]
+
+            # 2. Read invoice passes without HITL; issue_refund triggers HITL policy & returns approval_id
+            r_read = await client.post("/api/agent/event", headers={"x-api-key": secret_key}, json={
+                "agent_id": aws_id,
+                "task_description": "Read invoice INV-8841",
+                "tool_used": "read_invoice",
+                "confidence_score": 0.98,
+            })
+            assert r_read.status_code == 201
+            assert r_read.json()["human_in_loop"] is False
+            assert r_read.json()["approval_id"] is None
+
+            r_refund = await client.post("/api/agent/event", headers={"x-api-key": secret_key}, json={
+                "agent_id": aws_id,
+                "task_description": "Issue $450 refund on INV-8841",
+                "tool_used": "issue_refund",
+                "confidence_score": 0.92,
+            })
+            assert r_refund.status_code == 201
+            assert r_refund.json()["human_in_loop"] is True
+            approval_id = r_refund.json()["approval_id"]
+            assert approval_id
+            assert r_refund.json()["approval_status"] == "PENDING"
+
+            # Agent polls approval status with x-api-key before and after operator approval
+            st1 = await client.get(f"/api/approvals/{approval_id}/status", headers={"x-api-key": secret_key})
+            assert st1.status_code == 200
+            assert st1.json()["approved"] is False
+            assert st1.json()["decided"] is False
+
+            app_res = await client.post(f"/api/approvals/{approval_id}/approve", headers=_auth_header(tok), json={})
+            assert app_res.status_code == 200
+
+            st2 = await client.get(f"/api/approvals/{approval_id}/status", headers={"x-api-key": secret_key})
+            assert st2.status_code == 200
+            assert st2.json()["approved"] is True
+            assert st2.json()["status"] == "APPROVED"
+
+            # 3. MCP Gateway parity: declarative refund policy triggers -32004 HITL on Azure agent via MCP
+            r_mcp = await client.post("/api/mcp/rpc", headers={"x-api-key": secret_key}, json={
+                "jsonrpc": "2.0",
+                "id": "mcp-refund-1",
+                "method": "tools/call",
+                "agent_id": az_id,
+                "params": {"name": "issue_refund", "arguments": {"invoice_id": "INV-9001"}},
+            })
+            assert r_mcp.status_code == 200
+            assert r_mcp.json()["error"]["code"] == -32004
+            assert r_mcp.json()["error"]["data"]["approval_id"]
+
+            # 4. Passwordless Workload OIDC Federation (ephemeral RSA key + inline JWKS)
+            private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+            pub_nums = private_key.public_key().public_numbers()
+            pem = private_key.private_bytes(
+                encoding=serialization.Encoding.PEM,
+                format=serialization.PrivateFormat.PKCS8,
+                encryption_algorithm=serialization.NoEncryption(),
+            )
+            inline_jwks = {
+                "keys": [{
+                    "kty": "RSA",
+                    "kid": "k-test-1",
+                    "use": "sig",
+                    "alg": "RS256",
+                    "n": _b64u(pub_nums.n),
+                    "e": _b64u(pub_nums.e),
+                }]
+            }
+            r_wp = await client.post("/api/workload-providers", headers=_auth_header(tok), json={
+                "name": "AWS EKS OIDC",
+                "cloud": "aws",
+                "issuer": "https://oidc.eks.us-east-1.amazonaws.com/id/EXAMPLEDEMO",
+                "audience": "velyrion",
+                "subject_pattern": "system:serviceaccount:billing:*",
+                "inline_jwks": inline_jwks,
+            })
+            assert r_wp.status_code == 201
+            wp_id = r_wp.json()["provider_id"]
+
+            now = datetime.now(timezone.utc)
+            assertion = jose_jwt.encode(
+                {
+                    "iss": "https://oidc.eks.us-east-1.amazonaws.com/id/EXAMPLEDEMO",
+                    "aud": "velyrion",
+                    "sub": "system:serviceaccount:billing:aws-refund",
+                    "iat": now,
+                    "exp": now + timedelta(minutes=5),
+                },
+                pem,
+                algorithm="RS256",
+                headers={"kid": "k-test-1"},
+            )
+            r_ex = await client.post("/api/auth/workload", json={"org_id": org_id, "assertion": assertion})
+            assert r_ex.status_code == 200, r_ex.text
+            wl_token = r_ex.json()["access_token"]
+
+            r_wl_ev = await client.post("/api/agent/event", headers={"Authorization": f"Bearer {wl_token}"}, json={
+                "agent_id": aws_id,
+                "task_description": "Workload OIDC invoice read",
+                "tool_used": "read_invoice",
+                "confidence_score": 0.99,
+            })
+            assert r_wl_ev.status_code == 201
+            assert (await client.delete(f"/api/workload-providers/{wp_id}", headers=_auth_header(tok))).status_code == 200
+
+            # 5. Plan agent quota enforcement (set max_agents=2 -> 3rd manual registration returns 402)
+            async with async_session() as db:
+                org_row = await db.get(Organization, org_id)
+                org_row.max_agents = 2
+                await db.commit()
+
+            r_over = await client.post("/api/agents", headers=_auth_header(tok), json={
+                "agent_name": "over-quota-agent",
+                "department": "GCP",
+                "allowed_tools": ["read_invoice"],
+            })
+            assert r_over.status_code == 402
+
+            # 6. One-click sample multi-cloud fleet seed + clear
+            r_seed = await client.post("/api/sandbox/sample-fleet", headers=_auth_header(tok))
+            assert r_seed.status_code == 201
+            assert r_seed.json()["agents_created"] == 4
+            assert (await client.get("/api/audit/verify", headers=_auth_header(tok))).json()["chain_integrity"] == "VERIFIED"
+
+            r_clr = await client.delete("/api/sandbox/sample-fleet", headers=_auth_header(tok))
+            assert r_clr.status_code == 200
+            assert r_clr.json()["deleted"] == 4
+
+    _run(scenario())

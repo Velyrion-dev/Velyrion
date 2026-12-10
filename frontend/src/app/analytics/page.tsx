@@ -25,19 +25,40 @@ export default function AnalyticsPage() {
   const [violations, setViolations] = useState<Violation[]>([]);
   const [events, setEvents] = useState<AuditEvent[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const loadAnalytics = async () => {
+    setLoading(true);
+    setError(null);
+    const results = await Promise.allSettled([
+      api.getStats(),
+      api.getAgents(),
+      api.getHealth(),
+      api.getCosts(),
+      api.getViolations(100),
+      api.getEvents(100),
+    ]);
+
+    const [s, a, h, c, v, e] = results;
+    if (s.status === "fulfilled") setStats(s.value);
+    if (a.status === "fulfilled") setAgents(a.value);
+    if (h.status === "fulfilled") setHealth(h.value);
+    if (c.status === "fulfilled") setCosts(c.value);
+    if (v.status === "fulfilled") setViolations(v.value);
+    if (e.status === "fulfilled") setEvents(e.value);
+
+    const rejected = results.filter((r) => r.status === "rejected");
+    if (rejected.length === results.length) {
+      const firstErr = rejected[0] as PromiseRejectedResult;
+      setError(firstErr.reason instanceof Error ? firstErr.reason.message : "Unable to load analytics telemetry");
+    } else if (rejected.length > 0) {
+      setError("Some telemetry streams timed out; showing available metrics.");
+    }
+    setLoading(false);
+  };
 
   useEffect(() => {
-    const load = async () => {
-      try {
-        const [s, a, h, c, v, e] = await Promise.all([
-          api.getStats(), api.getAgents(), api.getHealth(),
-          api.getCosts(), api.getViolations(100), api.getEvents(100),
-        ]);
-        setStats(s); setAgents(a); setHealth(h); setCosts(c); setViolations(v); setEvents(e);
-      } catch (err) { console.error("Analytics load failed:", err); }
-      setLoading(false);
-    };
-    load();
+    loadAnalytics();
   }, []);
 
   if (loading) {
@@ -112,8 +133,18 @@ export default function AnalyticsPage() {
           <h1 className="an-title">Analytics & Intelligence</h1>
           <p className="an-subtitle">Real-time insights across your agent fleet</p>
         </div>
-        <button className="btn btn-primary" onClick={exportCSV} style={{ gap: 6 }}>Export CSV</button>
+        <div style={{ display: "flex", gap: 8 }}>
+          <button className="btn btn-secondary" onClick={loadAnalytics}>Refresh</button>
+          <button className="btn btn-primary" onClick={exportCSV} style={{ gap: 6 }}>Export CSV</button>
+        </div>
       </div>
+
+      {error && (
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, padding: "10px 14px", borderRadius: 8, background: "rgba(239,68,68,0.08)", border: "1px solid rgba(239,68,68,0.25)", color: "var(--accent-red)", fontSize: 13 }}>
+          <span>{error}</span>
+          <button className="btn btn-secondary btn-sm" onClick={loadAnalytics}>Retry</button>
+        </div>
+      )}
 
       {/* KPI Row */}
       <div className="an-kpi-row">

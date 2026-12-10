@@ -1,6 +1,7 @@
 "use client";
 import Link from "next/link";
 import { useEffect, useState, useRef } from "react";
+import { useAuth } from "@/lib/auth";
 import {
   FileText,
   Shield,
@@ -297,6 +298,7 @@ const FAQ_ITEMS = [
 ];
 
 export default function LandingPage() {
+  const { isAuthenticated } = useAuth();
   const [scrollY, setScrollY] = useState(0);
   const [activeTab, setActiveTab] = useState(0);
   const [selectedScenario, setSelectedScenario] = useState(0);
@@ -329,13 +331,15 @@ export default function LandingPage() {
             <a href="#architecture">Architecture</a>
             <a href="#compliance">EU AI Act</a>
             <a href="#pricing">Pricing</a>
-            <Link href="/login" className="btn btn-ghost" style={{ padding: "8px 16px" }}>Sign In</Link>
+            {!isAuthenticated && (
+              <Link href="/login" className="btn btn-ghost" style={{ padding: "8px 16px" }}>Sign In</Link>
+            )}
             <Link
               href="/dashboard"
               className="btn btn-primary"
               style={{ padding: "8px 20px", color: "#ffffff", fontWeight: 700, letterSpacing: "0.3px" }}
             >
-              Launch Console →
+              {isAuthenticated ? "Open Console →" : "Launch Console →"}
             </Link>
           </div>
         </div>

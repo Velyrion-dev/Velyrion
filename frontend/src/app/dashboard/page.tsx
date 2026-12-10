@@ -2,6 +2,7 @@
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { api, DashboardStats, AgentHealth, AgentCost } from "@/lib/api";
+import { usePermissions } from "@/lib/auth";
 import {
   Bot,
   Activity,
@@ -90,12 +91,22 @@ interface ComplianceSummary {
 }
 
 export default function DashboardPage() {
+  const { canRegisterAgents } = usePermissions();
   const [stats, setStats] = useState<DashboardStats | null>(null);
   const [health, setHealth] = useState<AgentHealth[]>([]);
   const [costs, setCosts] = useState<AgentCost[]>([]);
   const [compliance, setCompliance] = useState<ComplianceSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [seedingSample, setSeedingSample] = useState(false);
+  const [sampleError, setSampleError] = useState<string | null>(null);
+  const [onboardingDismissed, setOnboardingDismissed] = useState(false);
+
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      setOnboardingDismissed(localStorage.getItem("velyrion_onboarding_dismissed") === "1");
+    }
+  }, []);
 
   const loadData = () => {
     setRefreshing(true);
@@ -228,6 +239,81 @@ export default function DashboardPage() {
           </Link>
         </div>
       </div>
+
+      {/* Empty-Tenant Guided Onboarding */}
+      {stats.total_agents === 0 && !onboardingDismissed && (
+        <div
+          className="card"
+          style={{
+            marginBottom: 20,
+            padding: "18px 20px",
+            borderColor: "rgba(56, 189, 248, 0.3)",
+            background: "rgba(56, 189, 248, 0.04)",
+          }}
+        >
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12, gap: 12, flexWrap: "wrap" }}>
+            <div>
+              <h3 style={{ margin: 0, fontSize: 15, fontWeight: 700, color: "var(--text-primary)" }}>
+                Workspace Onboarding Checklist (0 Agents Enrolled)
+              </h3>
+              <p style={{ margin: "4px 0 0", fontSize: 12, color: "var(--text-muted)" }}>
+                Connect your first autonomous agent or test policies in the Sandbox to populate fleet telemetry.
+              </p>
+            </div>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={() => {
+                setOnboardingDismissed(true);
+                if (typeof window !== "undefined") localStorage.setItem("velyrion_onboarding_dismissed", "1");
+              }}
+            >
+              Dismiss
+            </button>
+          </div>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))", gap: 10 }}>
+            <Link href="/settings" className="btn btn-secondary btn-sm" style={{ justifyContent: "space-between" }}>
+              <span>1. Generate API Key / OIDC</span>
+              <span>→</span>
+            </Link>
+            <Link href="/connect" className="btn btn-primary btn-sm" style={{ justifyContent: "space-between" }}>
+              <span>2. Connect AWS / Azure / GCP Agent</span>
+              <span>→</span>
+            </Link>
+            {canRegisterAgents ? (
+              <button
+                type="button"
+                className="btn btn-success btn-sm"
+                disabled={seedingSample}
+                onClick={async () => {
+                  setSeedingSample(true);
+                  setSampleError(null);
+                  try {
+                    await api.seedSampleFleet();
+                    loadData();
+                  } catch (e: unknown) {
+                    setSampleError(e instanceof Error ? e.message : "Failed to load sample fleet");
+                  } finally {
+                    setSeedingSample(false);
+                  }
+                }}
+                style={{ justifyContent: "space-between" }}
+              >
+                <span>{seedingSample ? "Loading Multi-Cloud Fleet..." : "3. Load Multi-Cloud Sample Fleet"}</span>
+                <span>⚡</span>
+              </button>
+            ) : (
+              <Link href="/sandbox" className="btn btn-secondary btn-sm" style={{ justifyContent: "space-between" }}>
+                <span>3. View Policy Sandbox</span>
+                <span>→</span>
+              </Link>
+            )}
+          </div>
+          {sampleError && (
+            <div style={{ marginTop: 10, fontSize: 12, color: "var(--accent-red)" }}>{sampleError}</div>
+          )}
+        </div>
+      )}
 
       {/* Core Telemetry Cards */}
       <div className="stats-grid">
