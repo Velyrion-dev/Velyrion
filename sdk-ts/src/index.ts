@@ -6,7 +6,11 @@ export class ActionBlockedError extends Error {
 }
 
 export class ApprovalRequiredError extends Error {
-  constructor(message: string, public readonly eventId = "") {
+  constructor(
+    message: string,
+    public readonly eventId = "",
+    public readonly approvalId = "",
+  ) {
     super(message);
     this.name = "ApprovalRequiredError";
   }
@@ -35,8 +39,20 @@ export interface DecisionReceiptResult {
   event_id: string;
   risk_level: string;
   human_in_loop: boolean;
+  approval_id?: string | null;
+  approval_status?: string | null;
   decision_receipt?: string | null;
   redacted_fields?: string[];
+}
+
+export interface ApprovalStatusResult {
+  request_id: string;
+  agent_id: string;
+  status: string;
+  decided: boolean;
+  approved: boolean;
+  reviewed_by?: string | null;
+  reviewed_at?: string | null;
 }
 
 export interface Ed25519Jwk {
@@ -60,7 +76,7 @@ function b64UrlToBytes(input: string): Uint8Array {
 
 export class Velyrion {
   private readonly apiUrl: string;
-  private readonly apiKey: string;
+  private apiKey: string;
   private readonly failClosed: boolean;
   private readonly timeoutMs: number;
 
@@ -73,7 +89,13 @@ export class Velyrion {
 
   private headers(): Record<string, string> {
     const h: Record<string, string> = { "Content-Type": "application/json" };
-    if (this.apiKey) h["x-api-key"] = this.apiKey;
+    if (this.apiKey) {
+      if (this.apiKey.startsWith("vlr_sk_")) {
+        h["x-api-key"] = this.apiKey;
+      } else {
+        h["Authorization"] = `Bearer ${this.apiKey}`;
+      }
+    }
     return h;
   }
 
@@ -117,9 +139,72 @@ export class Velyrion {
 
     const data = (await res.json()) as DecisionReceiptResult;
     if (data.human_in_loop) {
-      throw new ApprovalRequiredError("Action queued for Human-in-the-Loop approval", data.event_id);
+      throw new ApprovalRequiredError(
+        "Action queued for Human-in-the-Loop approval",
+        data.event_id,
+        data.approval_id ?? "",
+      );
     }
     return data;
+  }
+
+  /** Poll current approval status for a paused HITL action. */
+  async getApprovalStatus(requestId: string): Promise<ApprovalStatusResult> {
+    const res = await fetch(`${this.apiUrl}/api/approvals/${encodeURIComponent(requestId)}/status`, {
+      method: "GET",
+      headers: this.headers(),
+      signal: AbortSignal.timeout(this.timeoutMs),
+    });
+    if (!res.ok) {
+      throw new ActionBlockedError(`Failed to check approval status (HTTP ${res.status})`, res.status);
+    }
+    return (await res.json()) as ApprovalStatusResult;
+  }
+
+  /** Wait until a paused HITL request is approved or rejected. */
+  async waitForApproval(
+    requestId: string,
+    opts?: { pollIntervalMs?: number; timeoutMs?: number },
+  ): Promise<ApprovalStatusResult> {
+    const interval = opts?.pollIntervalMs ?? 2000;
+    const deadline = Date.now() + (opts?.timeoutMs ?? 300_000);
+    while (true) {
+      const status = await this.getApprovalStatus(requestId);
+      if (status.approved) return status;
+      if (status.decided && !status.approved) {
+        throw new ActionBlockedError(`HITL request ${requestId} rejected`, 403);
+      }
+      if (Date.now() >= deadline) {
+        throw new ActionBlockedError(`Timed out waiting for HITL approval ${requestId}`, 408);
+      }
+      await new Promise((r) => setTimeout(r, interval));
+    }
+  }
+
+  /** Exchange a cloud OIDC JWT (AWS/Azure/GCP/K8s) for a short-lived Velyrion bearer token. */
+  async exchangeWorkloadToken(params: {
+    assertion: string;
+    orgId?: string;
+    orgSlug?: string;
+    providerId?: string;
+  }): Promise<string> {
+    const res = await fetch(`${this.apiUrl}/api/auth/workload`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      signal: AbortSignal.timeout(this.timeoutMs),
+      body: JSON.stringify({
+        assertion: params.assertion,
+        org_id: params.orgId,
+        org_slug: params.orgSlug,
+        provider_id: params.providerId,
+      }),
+    });
+    if (!res.ok) {
+      throw new ActionBlockedError(`Workload token exchange failed (HTTP ${res.status})`, res.status);
+    }
+    const body = (await res.json()) as { access_token: string };
+    this.apiKey = body.access_token;
+    return body.access_token;
   }
 
   /** Wrap an async or sync tool with true pre-execution governance. */

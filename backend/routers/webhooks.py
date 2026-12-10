@@ -67,7 +67,7 @@ class WebhookConfig(BaseModel):
     name: str
     url: str
     channel: str = "custom"  # slack, email, pagerduty, custom
-    events: list[str] = ["VIOLATION", "INCIDENT", "ANOMALY", "HITL_REQUIRED"]
+    events: list[str] = ["VIOLATION", "INCIDENT", "ANOMALY", "HITL_REQUIRED", "RESOLUTION"]
     severity_filter: list[str] = ["CRITICAL", "HIGH", "MEDIUM", "LOW"]
     enabled: bool = True
     headers: dict[str, str] = {}

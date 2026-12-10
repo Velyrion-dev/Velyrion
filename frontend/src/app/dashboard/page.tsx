@@ -2,6 +2,7 @@
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { api, DashboardStats, AgentHealth, AgentCost } from "@/lib/api";
+import { usePermissions } from "@/lib/auth";
 import {
   Bot,
   Activity,
@@ -90,12 +91,15 @@ interface ComplianceSummary {
 }
 
 export default function DashboardPage() {
+  const { canRegisterAgents } = usePermissions();
   const [stats, setStats] = useState<DashboardStats | null>(null);
   const [health, setHealth] = useState<AgentHealth[]>([]);
   const [costs, setCosts] = useState<AgentCost[]>([]);
   const [compliance, setCompliance] = useState<ComplianceSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [seedingSample, setSeedingSample] = useState(false);
+  const [sampleError, setSampleError] = useState<string | null>(null);
   const [onboardingDismissed, setOnboardingDismissed] = useState(false);
 
   useEffect(() => {
@@ -269,18 +273,45 @@ export default function DashboardPage() {
           </div>
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))", gap: 10 }}>
             <Link href="/settings" className="btn btn-secondary btn-sm" style={{ justifyContent: "space-between" }}>
-              <span>1. Generate API Key (vlr_sk_...)</span>
+              <span>1. Generate API Key / OIDC</span>
               <span>→</span>
             </Link>
             <Link href="/connect" className="btn btn-primary btn-sm" style={{ justifyContent: "space-between" }}>
-              <span>2. Wrap &amp; Connect First Agent</span>
+              <span>2. Connect AWS / Azure / GCP Agent</span>
               <span>→</span>
             </Link>
-            <Link href="/sandbox" className="btn btn-secondary btn-sm" style={{ justifyContent: "space-between" }}>
-              <span>3. Run Pre-Exec Simulation</span>
-              <span>→</span>
-            </Link>
+            {canRegisterAgents ? (
+              <button
+                type="button"
+                className="btn btn-success btn-sm"
+                disabled={seedingSample}
+                onClick={async () => {
+                  setSeedingSample(true);
+                  setSampleError(null);
+                  try {
+                    await api.seedSampleFleet();
+                    loadData();
+                  } catch (e: unknown) {
+                    setSampleError(e instanceof Error ? e.message : "Failed to load sample fleet");
+                  } finally {
+                    setSeedingSample(false);
+                  }
+                }}
+                style={{ justifyContent: "space-between" }}
+              >
+                <span>{seedingSample ? "Loading Multi-Cloud Fleet..." : "3. Load Multi-Cloud Sample Fleet"}</span>
+                <span>⚡</span>
+              </button>
+            ) : (
+              <Link href="/sandbox" className="btn btn-secondary btn-sm" style={{ justifyContent: "space-between" }}>
+                <span>3. View Policy Sandbox</span>
+                <span>→</span>
+              </Link>
+            )}
           </div>
+          {sampleError && (
+            <div style={{ marginTop: 10, fontSize: 12, color: "var(--accent-red)" }}>{sampleError}</div>
+          )}
         </div>
       )}
 

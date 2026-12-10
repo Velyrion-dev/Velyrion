@@ -1,10 +1,17 @@
 """Sandbox Router — policy-evaluated simulation engine scoped by org and user."""
 
+import uuid
+from datetime import datetime, timedelta
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select
+from sqlalchemy import select, delete
 from database import get_db
-from models import SimulationRun, Agent, User
+from models import (
+    SimulationRun, Agent, User, AuditLog, Violation, Incident,
+    ApprovalRequest, OtelSpan, AgentStatus, RiskLevel, ApprovalStatus,
+    ResolutionStatus, AgentGroupMember, AgentGroupAssignment,
+)
+from engines.crypto_chain import compute_event_hash, GENESIS_HASH
 from auth import get_current_user
 from routers.user_scope import get_user_agent_ids, get_user_org_id, require_operator_access
 from routers.policies import ensure_org_default_policies, evaluate_policy_rows
@@ -186,3 +193,240 @@ async def list_scenarios(user: User = Depends(get_current_user)):
         {"id": "budget_drain", "name": "Budget Exhaustion", "icon": "coins", "description": "Recursive loop token exhaustion test"},
         {"id": "compliance", "name": "Compliance Audit", "icon": "file-check", "description": "HITL & financial regulatory policy check"},
     ]
+
+
+@router.post("/sample-fleet", status_code=201)
+async def seed_multi_cloud_sample(
+    user: User = Depends(require_operator_access),
+    db: AsyncSession = Depends(get_db),
+):
+    """Populate an empty or trial workspace with realistic AWS, Azure, GCP, and On-Premises sample telemetry."""
+    org_id = await get_user_org_id(user, db)
+    scope_tag = org_id or user.user_id
+    sample_prefix = f"sample-{scope_tag[:12]}-"
+
+    existing = (
+        await db.execute(select(Agent).where(Agent.agent_id.like(f"{sample_prefix}%")))
+    ).scalars().all()
+    if existing:
+        return {"already_seeded": True, "agents_created": 0, "agent_ids": [a.agent_id for a in existing]}
+
+    await ensure_org_default_policies(db, org_id)
+
+    sample_defs = [
+        {
+            "id": f"{sample_prefix}aws-billing",
+            "name": "aws-billing-agent",
+            "dept": "AWS us-east-1 (Lambda)",
+            "tools": ["read_invoice", "issue_refund"],
+            "hitl": ["issue_refund"],
+            "frameworks": ["SOC2", "EU_AI_ACT"],
+            "actions": 142,
+            "tokens": 48200,
+            "cost": 1.84,
+            "violations": 0,
+            "status": AgentStatus.ACTIVE,
+        },
+        {
+            "id": f"{sample_prefix}azure-support",
+            "name": "azure-support-agent",
+            "dept": "Azure AI Foundry (East US)",
+            "tools": ["read_invoice", "lookup_ticket", "issue_refund"],
+            "hitl": ["issue_refund"],
+            "frameworks": ["SOC2", "GDPR"],
+            "actions": 96,
+            "tokens": 31400,
+            "cost": 1.12,
+            "violations": 1,
+            "status": AgentStatus.ACTIVE,
+        },
+        {
+            "id": f"{sample_prefix}gcp-analyst",
+            "name": "gcp-data-analyst",
+            "dept": "GCP Vertex AI (us-central1)",
+            "tools": ["bigquery_read", "generate_report"],
+            "hitl": ["export_csv"],
+            "frameworks": ["HIPAA", "GDPR"],
+            "actions": 64,
+            "tokens": 22900,
+            "cost": 0.91,
+            "violations": 0,
+            "status": AgentStatus.ACTIVE,
+        },
+        {
+            "id": f"{sample_prefix}onprem-treasury",
+            "name": "onprem-treasury-bot",
+            "dept": "On-Premises K8s (Ollama)",
+            "tools": ["ledger_read"],
+            "hitl": ["wire_transfer"],
+            "frameworks": ["SEC_AI", "SOC2"],
+            "actions": 31,
+            "tokens": 11500,
+            "cost": 0.00,
+            "violations": 1,
+            "status": AgentStatus.LOCKED,
+        },
+    ]
+
+    grp_ids = [
+        r[0]
+        for r in (
+            await db.execute(select(AgentGroupMember.group_id).where(AgentGroupMember.user_id == user.user_id))
+        ).all()
+    ]
+
+    for s in sample_defs:
+        ag = Agent(
+            agent_id=s["id"],
+            agent_name=s["name"],
+            owner_id=user.user_id,
+            owner_email=user.email,
+            org_id=org_id,
+            department=s["dept"],
+            allowed_tools=s["tools"],
+            allowed_data_sources=["invoices_db", "crm_tickets"],
+            max_token_budget=250000,
+            requires_human_approval_for=s["hitl"],
+            compliance_frameworks=s["frameworks"],
+            status=s["status"],
+            total_actions=s["actions"],
+            tokens_used=s["tokens"],
+            total_cost_usd=s["cost"],
+            total_violations=s["violations"],
+        )
+        db.add(ag)
+        for gid in grp_ids:
+            db.add(AgentGroupAssignment(group_id=gid, agent_id=s["id"]))
+
+    await db.flush()
+
+    existing_org_agent_ids = await get_user_agent_ids(user, db)
+    prev_hash = GENESIS_HASH
+    if existing_org_agent_ids:
+        last_org_ev = (
+            await db.execute(
+                select(AuditLog)
+                .where(AuditLog.agent_id.in_(existing_org_agent_ids))
+                .order_by(AuditLog.timestamp.desc())
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        if last_org_ev and last_org_ev.event_hash:
+            prev_hash = last_org_ev.event_hash
+
+    events_seed = [
+        (f"{sample_prefix}aws-billing", "aws-billing-agent", "Read invoice INV-8841 for refund eligibility", "read_invoice", 0.97, 420, 0.012, False, RiskLevel.LOW),
+        (f"{sample_prefix}aws-billing", "aws-billing-agent", "Issue $450 refund on invoice INV-8841", "issue_refund", 0.91, 610, 0.018, True, RiskLevel.MEDIUM),
+        (f"{sample_prefix}azure-support", "azure-support-agent", "Issue $190 refund on Azure support ticket #412", "issue_refund", 0.89, 510, 0.015, True, RiskLevel.MEDIUM),
+        (f"{sample_prefix}onprem-treasury", "onprem-treasury-bot", "Attempted unauthorized shell_exec database export", "shell_exec", 0.24, 1800, 0.0, False, RiskLevel.CRITICAL),
+    ]
+    created_ev_ids = []
+    base_ts = datetime.utcnow()
+    for idx, (ag_id, ag_name, task, tool, conf, tok, cost, hitl, risk) in enumerate(events_seed):
+        ev = AuditLog(
+            timestamp=base_ts + timedelta(milliseconds=(idx + 1) * 50),
+            agent_id=ag_id,
+            agent_name=ag_name,
+            task_description=task,
+            tool_used=tool,
+            confidence_score=conf,
+            token_cost=tok,
+            compute_cost_usd=cost,
+            duration_ms=145,
+            human_in_loop=hitl,
+            risk_level=risk,
+        )
+        db.add(ev)
+        await db.flush()
+        ev.previous_hash = prev_hash
+        ev.event_hash = compute_event_hash(
+            event_id=ev.event_id,
+            timestamp=ev.timestamp.isoformat(),
+            agent_id=ev.agent_id,
+            task_description=ev.task_description,
+            tool_used=ev.tool_used,
+            token_cost=ev.token_cost,
+            risk_level=risk.value,
+            previous_hash=prev_hash,
+        )
+        prev_hash = ev.event_hash
+        created_ev_ids.append(ev.event_id)
+
+    db.add(ApprovalRequest(
+        agent_id=f"{sample_prefix}aws-billing",
+        task_description="Issue $450 refund on invoice INV-8841 (AWS Lambda)",
+        action_context='{"tool": "issue_refund", "invoice_id": "INV-8841", "amount_usd": 450, "cloud": "aws"}',
+        reason="Policy 'Require approval for financial transactions': refund requires human approval",
+        status=ApprovalStatus.PENDING,
+    ))
+    db.add(ApprovalRequest(
+        agent_id=f"{sample_prefix}azure-support",
+        task_description="Issue $190 refund on ticket #412 (Azure AI Foundry)",
+        action_context='{"tool": "issue_refund", "ticket_id": "412", "amount_usd": 190, "cloud": "azure"}',
+        reason="Policy 'Require approval for financial transactions': refund requires human approval",
+        status=ApprovalStatus.PENDING,
+    ))
+    db.add(Violation(
+        agent_id=f"{sample_prefix}onprem-treasury",
+        event_id=created_ev_ids[-1],
+        violation_type="TOOL_PERMISSION_DENIED",
+        description="Agent attempted unauthorized tool 'shell_exec' outside allowlist ['ledger_read']",
+        severity=RiskLevel.CRITICAL,
+        action_taken="BLOCKED",
+    ))
+    db.add(Incident(
+        agent_id=f"{sample_prefix}onprem-treasury",
+        violation_type="TOOL_PERMISSION_DENIED",
+        severity=RiskLevel.CRITICAL,
+        system_action="PROCESS_TERMINATED",
+        agent_state_snapshot='{"cloud": "on-prem", "attempted_tool": "shell_exec"}',
+        resolution_status=ResolutionStatus.LOCKED_PENDING_REVIEW,
+    ))
+    db.add(OtelSpan(
+        org_id=org_id,
+        trace_id=uuid.uuid4().hex,
+        span_id=uuid.uuid4().hex[:16],
+        agent_id=f"{sample_prefix}aws-billing",
+        operation_name="gen_ai.agent.tool_call",
+        gen_ai_system="aws.bedrock",
+        model="anthropic.claude-3-7-sonnet",
+        tool_name="read_invoice",
+        input_tokens=310,
+        output_tokens=110,
+        latency_ms=42,
+        status_code="OK",
+        attributes={"cloud.provider": "aws", "cloud.region": "us-east-1"},
+    ))
+
+    await db.commit()
+    return {
+        "already_seeded": False,
+        "agents_created": len(sample_defs),
+        "agent_ids": [s["id"] for s in sample_defs],
+        "events_created": len(events_seed),
+        "approvals_created": 2,
+    }
+
+
+@router.delete("/sample-fleet")
+async def clear_multi_cloud_sample(
+    user: User = Depends(require_operator_access),
+    db: AsyncSession = Depends(get_db),
+):
+    """Remove sample multi-cloud agents and telemetry created by POST /api/sandbox/sample-fleet."""
+    org_id = await get_user_org_id(user, db)
+    scope_tag = org_id or user.user_id
+    sample_prefix = f"sample-{scope_tag[:12]}-"
+    rows = (await db.execute(select(Agent.agent_id).where(Agent.agent_id.like(f"{sample_prefix}%")))).all()
+    ids = [r[0] for r in rows]
+    if not ids:
+        return {"deleted": 0}
+    await db.execute(delete(AgentGroupAssignment).where(AgentGroupAssignment.agent_id.in_(ids)))
+    await db.execute(delete(ApprovalRequest).where(ApprovalRequest.agent_id.in_(ids)))
+    await db.execute(delete(Incident).where(Incident.agent_id.in_(ids)))
+    await db.execute(delete(Violation).where(Violation.agent_id.in_(ids)))
+    await db.execute(delete(AuditLog).where(AuditLog.agent_id.in_(ids)))
+    await db.execute(delete(OtelSpan).where(OtelSpan.agent_id.in_(ids)))
+    await db.execute(delete(Agent).where(Agent.agent_id.in_(ids)))
+    await db.commit()
+    return {"deleted": len(ids)}

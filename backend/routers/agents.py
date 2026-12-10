@@ -2,9 +2,9 @@
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select
+from sqlalchemy import select, func
 from database import get_db
-from models import Agent, AgentStatus, User
+from models import Agent, AgentStatus, User, Organization
 from schemas import AgentCreate, AgentUpdate, AgentResponse
 from auth import get_current_user, decode_token
 from models import AgentGroupMember, AgentGroupAssignment
@@ -36,6 +36,21 @@ async def register_agent(
     db: AsyncSession = Depends(get_db),
 ):
     org_id = await get_user_org_id(user, db)
+    if org_id:
+        org = await db.get(Organization, org_id)
+        if org and org.max_agents:
+            active_count = (
+                await db.execute(
+                    select(func.count())
+                    .select_from(Agent)
+                    .where(Agent.org_id == org_id, Agent.status != AgentStatus.DEACTIVATED)
+                )
+            ).scalar() or 0
+            if active_count >= org.max_agents:
+                raise HTTPException(
+                    status_code=402,
+                    detail=f"Plan quota reached ({active_count}/{org.max_agents} agents on '{org.plan}' plan). Upgrade your workspace plan in Organization Settings.",
+                )
     agent = Agent(
         agent_name=data.agent_name,
         owner_id=user.user_id,
@@ -80,6 +95,10 @@ async def _resolve_agent_viewer(request: Request, db: AsyncSession) -> list[str]
         raise HTTPException(status_code=401, detail="Not authenticated. Provide a Bearer token or x-api-key.")
     try:
         payload = decode_token(auth_hdr[7:].strip())
+        if payload.get("type") == "workload" and payload.get("org_id"):
+            w_org_id = str(payload["org_id"])
+            rows = (await db.execute(select(Agent.agent_id).where(Agent.org_id == w_org_id))).all()
+            return [r[0] for r in rows]
         if payload.get("type") != "access" or not payload.get("sub"):
             raise HTTPException(status_code=401, detail="Invalid token")
         user = await db.get(User, payload["sub"])

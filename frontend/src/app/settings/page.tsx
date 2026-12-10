@@ -2,7 +2,7 @@
 import React, { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
 import { useAuth, usePermissions } from "@/lib/auth";
-import { orgApi, OrgMember, apiKeysApi, ApiKeyItem, authProfileApi } from "@/lib/api";
+import { orgApi, OrgMember, apiKeysApi, ApiKeyItem, authProfileApi, workloadApi, WorkloadProviderItem } from "@/lib/api";
 import { useToast } from "@/components/ToastProvider";
 import {
   Settings,
@@ -41,7 +41,7 @@ const DEFAULT_NOTIFICATIONS: NotifSetting[] = [
 
 export default function SettingsPage() {
   const { user, refreshUser } = useAuth();
-  const { role, isViewer } = usePermissions();
+  const { role, isViewer, isAdmin } = usePermissions();
   const { toast } = useToast();
 
   const [activeTab, setActiveTab] = useState<"general" | "api" | "notifications" | "team">("general");
@@ -64,6 +64,15 @@ export default function SettingsPage() {
   // Team Members from Organization
   const [members, setMembers] = useState<OrgMember[]>([]);
   const [loadingMembers, setLoadingMembers] = useState(false);
+
+  // Workload Identity Federation (AWS / Azure / GCP / K8s OIDC)
+  const [providers, setProviders] = useState<WorkloadProviderItem[]>([]);
+  const [wpName, setWpName] = useState("");
+  const [wpCloud, setWpCloud] = useState("aws");
+  const [wpIssuer, setWpIssuer] = useState("");
+  const [wpJwksUrl, setWpJwksUrl] = useState("");
+  const [wpSubject, setWpSubject] = useState("*");
+  const [creatingWp, setCreatingWp] = useState(false);
 
   // Hydrate profile & persisted user.preferences
   useEffect(() => {
@@ -91,14 +100,53 @@ export default function SettingsPage() {
     if (isViewer) return;
     setLoadingKeys(true);
     try {
-      const list = await apiKeysApi.list();
+      const [list, wps] = await Promise.all([
+        apiKeysApi.list(),
+        workloadApi.listProviders().catch(() => []),
+      ]);
       setApiKeys(list);
+      setProviders(wps);
     } catch {
       setApiKeys([]);
     } finally {
       setLoadingKeys(false);
     }
   }, [isViewer]);
+
+  const handleCreateProvider = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!wpName.trim() || !wpIssuer.trim() || !wpJwksUrl.trim() || creatingWp) return;
+    setCreatingWp(true);
+    try {
+      await workloadApi.createProvider({
+        name: wpName.trim(),
+        cloud: wpCloud,
+        issuer: wpIssuer.trim(),
+        jwks_url: wpJwksUrl.trim(),
+        subject_pattern: wpSubject.trim() || "*",
+      });
+      setWpName("");
+      setWpIssuer("");
+      setWpJwksUrl("");
+      setWpSubject("*");
+      toast("Workload OIDC provider registered", "success");
+      await loadApiKeys();
+    } catch (err: unknown) {
+      toast(err instanceof Error ? err.message : "Failed to register OIDC provider", "error");
+    } finally {
+      setCreatingWp(false);
+    }
+  };
+
+  const handleDeleteProvider = async (providerId: string) => {
+    try {
+      await workloadApi.deleteProvider(providerId);
+      toast("Workload provider removed", "success");
+      await loadApiKeys();
+    } catch (err: unknown) {
+      toast(err instanceof Error ? err.message : "Failed to remove provider", "error");
+    }
+  };
 
   useEffect(() => {
     if (activeTab === "api" && !isViewer) {
@@ -542,6 +590,68 @@ export default function SettingsPage() {
                     >
                       {`export VELYRION_API_URL="${API_BASE}"\nexport VELYRION_API_KEY="${revealedSecret || "vlr_sk_your_org_key"}"`}
                     </pre>
+                  </div>
+
+                  {/* Workload Identity Federation (Passwordless Cloud OIDC) */}
+                  <div
+                    style={{
+                      marginTop: 24,
+                      paddingTop: 20,
+                      borderTop: "1px solid var(--border-subtle)",
+                    }}
+                  >
+                    <h3 style={{ fontSize: 15, fontWeight: 700, margin: "0 0 6px" }}>
+                      Workload Identity Federation (AWS / Azure / GCP / K8s OIDC)
+                    </h3>
+                    <p style={{ fontSize: 12, color: "var(--text-muted)", margin: "0 0 14px" }}>
+                      Allow cloud workloads to exchange signed OIDC tokens via <code>POST /api/auth/workload</code> instead of static <code>vlr_sk_...</code> secrets.
+                    </p>
+
+                    {isAdmin && (
+                      <form onSubmit={handleCreateProvider} style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 8, marginBottom: 14 }}>
+                        <input className="set-input" placeholder="Name (e.g. Prod EKS)" value={wpName} onChange={(e) => setWpName(e.target.value)} required />
+                        <select className="set-input" value={wpCloud} onChange={(e) => setWpCloud(e.target.value)}>
+                          <option value="aws">AWS</option>
+                          <option value="azure">Azure</option>
+                          <option value="gcp">GCP</option>
+                          <option value="kubernetes">Kubernetes</option>
+                          <option value="custom">Custom OIDC</option>
+                        </select>
+                        <input className="set-input" placeholder="Issuer URL (https://...)" value={wpIssuer} onChange={(e) => setWpIssuer(e.target.value)} required />
+                        <input className="set-input" placeholder="JWKS URL (https://...)" value={wpJwksUrl} onChange={(e) => setWpJwksUrl(e.target.value)} required />
+                        <input className="set-input" placeholder="Subject pattern (*)" value={wpSubject} onChange={(e) => setWpSubject(e.target.value)} />
+                        <button type="submit" className="btn btn-primary btn-sm" disabled={creatingWp}>
+                          <Plus style={{ width: 14, height: 14 }} />
+                          {creatingWp ? "Adding..." : "Add OIDC Provider"}
+                        </button>
+                      </form>
+                    )}
+
+                    {providers.length === 0 ? (
+                      <div className="set-api-card" style={{ padding: 16, fontSize: 12, color: "var(--text-muted)" }}>
+                        No federated cloud OIDC providers configured yet.
+                      </div>
+                    ) : (
+                      <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                        {providers.map((p) => (
+                          <div key={p.provider_id} className="set-api-card" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
+                            <div style={{ minWidth: 0 }}>
+                              <div className="set-api-name">
+                                {p.name} <span className="badge badge-active" style={{ marginLeft: 6 }}>{p.cloud}</span>
+                              </div>
+                              <div className="set-api-created" style={{ fontFamily: "monospace", marginTop: 2, overflowWrap: "anywhere" }}>
+                                iss: {p.issuer} · sub: {p.subject_pattern}
+                              </div>
+                            </div>
+                            {isAdmin && (
+                              <button type="button" className="btn btn-ghost btn-sm" onClick={() => handleDeleteProvider(p.provider_id)} style={{ color: "var(--accent-red)" }}>
+                                <Trash2 style={{ width: 13, height: 13 }} /> Remove
+                              </button>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 </>
               )}

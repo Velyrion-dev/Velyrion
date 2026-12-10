@@ -21,7 +21,7 @@ const CHANNELS = [
   { value: "custom", label: "Custom URL", icon: "", color: "#6366F1" },
 ];
 
-const EVENT_TYPES = ["VIOLATION", "INCIDENT", "ANOMALY", "HITL_REQUIRED"];
+const EVENT_TYPES = ["VIOLATION", "INCIDENT", "ANOMALY", "HITL_REQUIRED", "RESOLUTION"];
 const SEVERITIES = ["CRITICAL", "HIGH", "MEDIUM", "LOW"];
 
 export default function WebhooksPage() {

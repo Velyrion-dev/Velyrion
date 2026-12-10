@@ -12,7 +12,8 @@ import {
   Globe,
   Webhook as WebhookIcon,
   Layers,
-  Sparkles
+  Sparkles,
+  Server
 } from "lucide-react";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || "https://velyrion.onrender.com";
@@ -20,7 +21,7 @@ const API_BASE = process.env.NEXT_PUBLIC_API_URL || "https://velyrion.onrender.c
 interface Platform {
   name: string;
   icon: React.ComponentType<{ style?: React.CSSProperties }>;
-  level: "Code" | "No-Code" | "Any";
+  level: "Cloud" | "Code" | "No-Code" | "Any";
   color: string;
   description: string;
   code: string;
@@ -179,6 +180,114 @@ curl -X POST ${API_BASE}/api/agent/event \\
   }'`,
   },
   {
+    name: "AWS Lambda / Bedrock",
+    icon: Server,
+    level: "Cloud",
+    color: "#f59e0b",
+    description: "Store vlr_sk_... in AWS Secrets Manager and gate refunds / side-effect tools pre-execution with fail-closed protection.",
+    code: `import os
+from velyrion import Velyrion, ApprovalRequiredException
+
+v = Velyrion(
+    api_url="${API_BASE}",
+    api_key=os.environ["VELYRION_API_KEY"],  # From AWS Secrets Manager / SSM
+    fail_closed=True,
+)
+
+def lambda_handler(event, context):
+    # 1. Read-only invoice lookup passes immediately (HTTP 201, human_in_loop=false)
+    v.pre_check(agent_id="aws-billing-agent", tool="read_invoice", task="Read invoice #8841")
+
+    # 2. Refund pauses before touching Stripe / ERP until an operator approves in /approvals
+    try:
+        v.pre_check(agent_id="aws-billing-agent", tool="issue_refund", task="Issue $450 refund")
+    except ApprovalRequiredException as pause:
+        # Poll status or pass pause.approval_id to Step Functions / SQS:
+        v.wait_for_approval(pause.approval_id, poll_interval=2.0, timeout=300.0)
+    return execute_refund()`,
+  },
+  {
+    name: "Azure AI Foundry",
+    icon: ShieldCheck,
+    level: "Cloud",
+    color: "#38bdf8",
+    description: "Run identical refund and tool-allowlist policies on Azure Functions / AKS with secrets in Azure Key Vault.",
+    code: `import os
+from velyrion import Velyrion, ApprovalRequiredException
+
+v = Velyrion(
+    api_url="${API_BASE}",
+    api_key=os.environ["VELYRION_API_KEY"],  # Key Vault reference
+    fail_closed=True,
+)
+
+# Uses the exact same org policies & audit hash chain as your AWS agents
+try:
+    v.pre_check(agent_id="azure-support-agent", tool="issue_refund", task="Issue $190 refund")
+except ApprovalRequiredException as pause:
+    status = v.get_approval_status(pause.approval_id)
+    # Resume Durable Function once status["approved"] is True`,
+  },
+  {
+    name: "GCP Vertex AI / Cloud Run",
+    icon: Globe,
+    level: "Cloud",
+    color: "#22c55e",
+    description: "Govern Vertex AI and Cloud Run agents using GCP Secret Manager or GCP Service Account OIDC federation.",
+    code: `import os
+from velyrion import Velyrion
+
+v = Velyrion(
+    api_url="${API_BASE}",
+    api_key=os.environ["VELYRION_API_KEY"],  # Secret Manager env var
+    fail_closed=True,
+)
+
+res = v.pre_check(
+    agent_id="gcp-data-analyst",
+    tool="bigquery_read",
+    task="Query anonymized invoice totals for Q4 reconciliation",
+)`,
+  },
+  {
+    name: "Workload OIDC (Zero Keys)",
+    icon: Terminal,
+    level: "Cloud",
+    color: "#a855f7",
+    description: "Passwordless token exchange for Kubernetes / AWS / Azure / GCP OIDC workloads — zero long-lived vlr_sk_ secrets.",
+    code: `from velyrion import Velyrion
+
+# Configure issuer + JWKS once in Settings -> API Keys & Access
+v = Velyrion(api_url="${API_BASE}", fail_closed=True)
+short_lived_jwt = v.exchange_workload_token(
+    org_slug="your-org-slug",
+    assertion=open("/var/run/secrets/kubernetes.io/serviceaccount/token").read().strip(),
+)
+
+# Now pre_check / call_mcp_tool authenticate via 15-minute workload JWT
+v.pre_check(agent_id="onprem-treasury-bot", tool="ledger_read", task="Verify balance")`,
+  },
+  {
+    name: "TypeScript SDK",
+    icon: Code,
+    level: "Code",
+    color: "#06b6d4",
+    description: "Node 20+ / Edge @velyrion/sdk with fail-closed preCheck, HITL polling, MCP proxy, and offline Ed25519 verification.",
+    code: `import { Velyrion, ApprovalRequiredError } from "@velyrion/sdk";
+
+const v = new Velyrion({ apiUrl: "${API_BASE}", apiKey: process.env.VELYRION_API_KEY!, failClosed: true });
+
+try {
+  await v.preCheck({ agentId: "aws-billing-agent", tool: "issue_refund", task: "Issue $450 refund" });
+} catch (err) {
+  if (err instanceof ApprovalRequiredError && err.approvalId) {
+    await v.waitForApproval(err.approvalId);
+  } else {
+    throw err;
+  }
+}`,
+  },
+  {
     name: "Outbound Webhook",
     icon: WebhookIcon,
     level: "Any",
@@ -225,7 +334,7 @@ export default function ConnectPage() {
 
       {/* Filter */}
       <div className="cn-filters">
-        {["All", "Code", "No-Code", "Any"].map(f => (
+        {["All", "Cloud", "Code", "No-Code", "Any"].map(f => (
           <button
             key={f}
             className={`cn-filter-btn ${filter === f ? "active" : ""}`}
@@ -237,7 +346,7 @@ export default function ConnectPage() {
               setCopied(false);
             }}
           >
-            {f === "All" ? "All Integrations" : f === "Code" ? "Code SDKs" : f === "No-Code" ? "No-Code Platforms" : "Universal APIs"}
+            {f === "All" ? "All Integrations" : f === "Cloud" ? "AWS / Azure / GCP" : f === "Code" ? "Code SDKs" : f === "No-Code" ? "No-Code Platforms" : "Universal APIs"}
           </button>
         ))}
       </div>

@@ -33,7 +33,7 @@ from routers import auth as auth_router
 from routers import org as org_router
 from routers import platform_admin
 from routers import api_keys
-from routers import mcp_gateway, otel, well_known
+from routers import mcp_gateway, otel, well_known, workload_auth
 from ws_manager import ws_manager
 
 # ── Structured Logging ──────────────────────────────────────────────────────────
@@ -278,6 +278,7 @@ app.include_router(api_keys.router)
 app.include_router(mcp_gateway.router)
 app.include_router(otel.router)
 app.include_router(well_known.router)
+app.include_router(workload_auth.router)
 
 
 # ── System Endpoints ───────────────────────────────────────────────────────────

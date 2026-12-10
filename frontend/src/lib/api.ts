@@ -329,6 +329,12 @@ export const api = {
   getAuditChain: (limit = 20) =>
     fetchAPI<{ event_id: string; timestamp: string; agent_id: string; agent_name: string; task: string; risk_level: string; event_hash: string; previous_hash: string; hash_linked: boolean }[]>(`/api/audit/chain?limit=${limit}`),
 
+  // ── Sample Multi-Cloud Evaluation Fleet ──
+  seedSampleFleet: () =>
+    fetchAPI<{ already_seeded: boolean; agents_created: number; agent_ids: string[] }>("/api/sandbox/sample-fleet", { method: "POST" }),
+  clearSampleFleet: () =>
+    fetchAPI<{ deleted: number }>("/api/sandbox/sample-fleet", { method: "DELETE" }),
+
   // ══════════════════════════════════════════════════════════════════════════════
   //  MOAT FEATURE APIs
   // ══════════════════════════════════════════════════════════════════════════════
@@ -681,6 +687,42 @@ export const mcpGatewayApi = {
       body: JSON.stringify({ text, mcp_tools }),
     }),
   listOtelTraces: (limit = 25) => fetchAPI<OtelTraceSummary[]>(`/api/otel/traces?limit=${limit}`),
+};
+
+// ── Workload Identity Federation (AWS / Azure / GCP OIDC) ──
+
+export interface WorkloadProviderItem {
+  provider_id: string;
+  org_id: string;
+  name: string;
+  cloud: string;
+  issuer: string;
+  audience: string;
+  jwks_url: string;
+  subject_pattern: string;
+  has_inline_jwks: boolean;
+  enabled: boolean;
+  created_at: string;
+}
+
+export const workloadApi = {
+  listProviders: () => fetchAPI<WorkloadProviderItem[]>("/api/workload-providers"),
+  createProvider: (data: {
+    name: string;
+    cloud: string;
+    issuer: string;
+    audience?: string;
+    jwks_url: string;
+    subject_pattern?: string;
+  }) =>
+    fetchAPI<WorkloadProviderItem>("/api/workload-providers", {
+      method: "POST",
+      body: JSON.stringify(data),
+    }),
+  deleteProvider: (providerId: string) =>
+    fetchAPI<{ deleted: boolean; provider_id: string }>(`/api/workload-providers/${providerId}`, {
+      method: "DELETE",
+    }),
 };
 
 // ── WebSocket URL ──

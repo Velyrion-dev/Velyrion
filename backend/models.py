@@ -611,3 +611,23 @@ class OtelSpan(Base):
     status_code: Mapped[str] = mapped_column(String(32), default="OK")
     attributes: Mapped[dict] = mapped_column(JSON, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
+
+
+# ── 15. Passwordless Cloud Workload Identity Federation ──────────────────────
+
+class WorkloadProvider(Base):
+    """Trusted OIDC/JWKS identity provider for AWS, Azure, GCP, or Kubernetes agent workloads."""
+    __tablename__ = "workload_providers"
+
+    provider_id: Mapped[str] = mapped_column(String(64), primary_key=True, default=_uuid)
+    org_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
+    cloud: Mapped[str] = mapped_column(String(32), default="aws")  # aws | azure | gcp | kubernetes | custom
+    issuer: Mapped[str] = mapped_column(String(512), nullable=False)
+    audience: Mapped[str] = mapped_column(String(255), default="velyrion")
+    jwks_url: Mapped[str] = mapped_column(String(512), default="")
+    subject_pattern: Mapped[str] = mapped_column(String(255), default="*")
+    inline_jwks: Mapped[dict] = mapped_column(JSON, nullable=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_by: Mapped[str] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
