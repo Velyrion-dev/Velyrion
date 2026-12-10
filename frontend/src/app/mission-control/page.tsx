@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useState, useRef, useCallback } from "react";
+import Link from "next/link";
 import { api, Agent, DashboardStats } from "@/lib/api";
 import { usePermissions } from "@/lib/auth";
 import {
@@ -79,6 +80,8 @@ export default function MissionControlPage() {
   const [, setStats] = useState<DashboardStats | null>(null);
   const [events, setEvents] = useState<LiveEvent[]>([]);
   const [connected, setConnected] = useState(false);
+  const [wsState, setWsState] = useState<"CONNECTING" | "LIVE" | "STANDBY">("CONNECTING");
+  const [reconnectTick, setReconnectTick] = useState(0);
   const [soundEnabled, setSoundEnabled] = useState(false);
   const [alertBanner, setAlertBanner] = useState<AlertBanner | null>(null);
   const [eventsPerHour, setEventsPerHour] = useState(0);
@@ -227,15 +230,26 @@ export default function MissionControlPage() {
     let ws: WebSocket;
     let reconnectTimer: ReturnType<typeof setTimeout>;
     let pingTimer: ReturnType<typeof setInterval>;
+    let alive = true;
+    let attempts = 0;
 
     const connect = () => {
+      if (!alive) return;
+      const token = typeof window !== "undefined" ? localStorage.getItem("velyrion_access_token") : null;
+      if (!token) {
+        setConnected(false);
+        setWsState("STANDBY");
+        return;
+      }
+      setWsState("CONNECTING");
       try {
-        const token = typeof window !== "undefined" ? localStorage.getItem("velyrion_access_token") : null;
-        const wsUrl = token ? `${WS_BASE}?token=${encodeURIComponent(token)}` : WS_BASE;
+        const wsUrl = `${WS_BASE}?token=${encodeURIComponent(token)}`;
         ws = new WebSocket(wsUrl);
 
         ws.onopen = () => {
+          attempts = 0;
           setConnected(true);
+          setWsState("LIVE");
           pingTimer = setInterval(() => {
             if (ws.readyState === WebSocket.OPEN) ws.send("ping");
           }, 30000);
@@ -252,23 +266,31 @@ export default function MissionControlPage() {
         ws.onclose = () => {
           setConnected(false);
           clearInterval(pingTimer);
-          reconnectTimer = setTimeout(connect, 3000);
+          if (!alive) return;
+          attempts += 1;
+          if (attempts >= 5) {
+            setWsState("STANDBY");
+            return;
+          }
+          const delay = Math.min(3000 * Math.pow(2, attempts - 1), 30000);
+          reconnectTimer = setTimeout(connect, delay);
         };
 
         ws.onerror = () => ws.close();
       } catch {
-        reconnectTimer = setTimeout(connect, 3000);
+        setWsState("STANDBY");
       }
     };
 
     connect();
     return () => {
+      alive = false;
       clearInterval(pingTimer);
       clearTimeout(reconnectTimer);
       if (ws) ws.close();
     };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [reconnectTick]);
 
   // ── Agent Controls ──
   const handleKill = async (agentId: string) => {
@@ -351,8 +373,17 @@ export default function MissionControlPage() {
           <h1 className="mc-header-title">MISSION CONTROL</h1>
           <div className="mc-live-badge">
             <span className="mc-live-dot" />
-            {connected ? "LIVE" : "RECONNECTING"}
+            {wsState === "LIVE" ? "LIVE" : wsState === "CONNECTING" ? "CONNECTING" : "HTTP POLLING"}
           </div>
+          {wsState === "STANDBY" && (
+            <button
+              className="btn btn-secondary btn-sm"
+              onClick={() => setReconnectTick((t) => t + 1)}
+              style={{ marginLeft: 8 }}
+            >
+              Reconnect Stream
+            </button>
+          )}
         </div>
         <div className="mc-header-right">
           <div className="mc-header-stat">
@@ -428,7 +459,21 @@ export default function MissionControlPage() {
             <span className="mc-agents-title">Agent Fleet ({agents.length})</span>
           </div>
           <div className="mc-agents-grid">
-            {agents.map(agent => {
+            {agents.length === 0 ? (
+              <div className="card" style={{ gridColumn: "1 / -1", padding: "36px 24px", textAlign: "center" }}>
+                <div style={{ fontSize: 15, fontWeight: 700, color: "var(--text-primary)", marginBottom: 6 }}>
+                  No Agents Registered in Workspace
+                </div>
+                <p style={{ fontSize: 13, color: "var(--text-muted)", margin: "0 auto 16px", maxWidth: 420 }}>
+                  Connect your first AI agent via Python/TypeScript SDK or run a policy simulation to monitor live kill-switch and telemetry feeds here.
+                </p>
+                <div style={{ display: "flex", justifyContent: "center", gap: 10, flexWrap: "wrap" }}>
+                  <Link href="/connect" className="btn btn-primary btn-sm">Connect Agent</Link>
+                  <Link href="/sandbox" className="btn btn-ghost btn-sm">Run Simulation</Link>
+                </div>
+              </div>
+            ) : (
+              agents.map(agent => {
               const health = getHealthScore(agent);
               const isAlerted = alertedAgents.has(agent.agent_id);
               return (
@@ -503,7 +548,7 @@ export default function MissionControlPage() {
                   </div>
                 </div>
               );
-            })}
+            }))}
           </div>
         </div>
 

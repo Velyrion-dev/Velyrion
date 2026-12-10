@@ -176,6 +176,7 @@ export default function SettingsPage() {
           ? (window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark")
           : theme;
         document.documentElement.setAttribute("data-theme", appliedTheme);
+        window.dispatchEvent(new Event("velyrion-theme-change"));
       }
 
       await refreshUser();
@@ -376,7 +377,9 @@ export default function SettingsPage() {
           {/* ── 2. API Keys & Credentials (RBAC PROTECTED) ── */}
           {activeTab === "api" && (
             <div className="set-section">
-              <h2 className="set-section-title">Organization API Keys (`vlr_sk_...`)</h2>
+              <h2 className="set-section-title">
+                Organization API Keys (<code style={{ fontSize: 14 }}>vlr_sk_...</code>)
+              </h2>
 
               {isViewer ? (
                 <div
@@ -613,6 +616,40 @@ export default function SettingsPage() {
                   <Building2 style={{ width: 14, height: 14 }} />
                   Full Org Console <ExternalLink style={{ width: 12, height: 12 }} />
                 </Link>
+              </div>
+
+              {/* Subscription Plan & Quota */}
+              <div
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))",
+                  gap: 12,
+                  padding: 16,
+                  marginBottom: 16,
+                  borderRadius: 10,
+                  background: "var(--bg-secondary)",
+                  border: "1px solid var(--border-subtle)",
+                }}
+              >
+                <div>
+                  <div style={{ fontSize: 11, color: "var(--text-muted)", textTransform: "uppercase" }}>Active Plan</div>
+                  <div style={{ fontSize: 15, fontWeight: 700, marginTop: 2, color: "var(--accent-cyan)", textTransform: "capitalize" }}>
+                    {user?.org?.plan || "starter"}
+                  </div>
+                </div>
+                <div>
+                  <div style={{ fontSize: 11, color: "var(--text-muted)", textTransform: "uppercase" }}>Workspace Scope</div>
+                  <div style={{ fontSize: 14, fontWeight: 600, marginTop: 2 }}>
+                    {user?.org?.name || "Personal Workspace"}
+                  </div>
+                </div>
+                <div>
+                  <div style={{ fontSize: 11, color: "var(--text-muted)", textTransform: "uppercase" }}>Your Role</div>
+                  <div style={{ fontSize: 14, fontWeight: 600, marginTop: 2 }}>{role}</div>
+                </div>
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "flex-end" }}>
+                  <Link href="/org" className="btn btn-ghost btn-sm">View Quota &amp; Members →</Link>
+                </div>
               </div>
 
               {isViewer && (

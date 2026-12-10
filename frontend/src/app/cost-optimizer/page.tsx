@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useState, useCallback } from "react";
+import Link from "next/link";
 import { api, Agent, AgentCost } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import {
@@ -229,15 +230,22 @@ export default function CostOptimizerPage() {
         <div className="an-chart-card">
           <div className="an-chart-title">Top Inference Spenders</div>
           <div className="an-bar-chart">
-            {topSpenders.map(a => (
-              <div key={a.agent_id} className="an-bar-row">
-                <div className="an-bar-label" title={a.agent_name}>{a.agent_name}</div>
-                <div className="an-bar-track">
-                  <div className="an-bar-fill orange" style={{ width: `${(a.total_cost_usd / maxSpend) * 100}%` }} />
-                </div>
-                <div className="an-bar-value">${a.total_cost_usd.toFixed(2)}</div>
+            {topSpenders.length === 0 ? (
+              <div className="an-empty">
+                <p style={{ margin: "0 0 12px" }}>No agent inference spend recorded yet.</p>
+                <Link href="/connect" className="btn btn-primary btn-sm">Connect an Agent</Link>
               </div>
-            ))}
+            ) : (
+              topSpenders.map(a => (
+                <div key={a.agent_id} className="an-bar-row">
+                  <div className="an-bar-label" title={a.agent_name}>{a.agent_name}</div>
+                  <div className="an-bar-track">
+                    <div className="an-bar-fill orange" style={{ width: `${(a.total_cost_usd / maxSpend) * 100}%` }} />
+                  </div>
+                  <div className="an-bar-value">${a.total_cost_usd.toFixed(2)}</div>
+                </div>
+              ))
+            )}
           </div>
         </div>
       </div>

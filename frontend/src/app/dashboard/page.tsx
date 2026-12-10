@@ -96,6 +96,13 @@ export default function DashboardPage() {
   const [compliance, setCompliance] = useState<ComplianceSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [onboardingDismissed, setOnboardingDismissed] = useState(false);
+
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      setOnboardingDismissed(localStorage.getItem("velyrion_onboarding_dismissed") === "1");
+    }
+  }, []);
 
   const loadData = () => {
     setRefreshing(true);
@@ -228,6 +235,54 @@ export default function DashboardPage() {
           </Link>
         </div>
       </div>
+
+      {/* Empty-Tenant Guided Onboarding */}
+      {stats.total_agents === 0 && !onboardingDismissed && (
+        <div
+          className="card"
+          style={{
+            marginBottom: 20,
+            padding: "18px 20px",
+            borderColor: "rgba(56, 189, 248, 0.3)",
+            background: "rgba(56, 189, 248, 0.04)",
+          }}
+        >
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12, gap: 12, flexWrap: "wrap" }}>
+            <div>
+              <h3 style={{ margin: 0, fontSize: 15, fontWeight: 700, color: "var(--text-primary)" }}>
+                Workspace Onboarding Checklist (0 Agents Enrolled)
+              </h3>
+              <p style={{ margin: "4px 0 0", fontSize: 12, color: "var(--text-muted)" }}>
+                Connect your first autonomous agent or test policies in the Sandbox to populate fleet telemetry.
+              </p>
+            </div>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={() => {
+                setOnboardingDismissed(true);
+                if (typeof window !== "undefined") localStorage.setItem("velyrion_onboarding_dismissed", "1");
+              }}
+            >
+              Dismiss
+            </button>
+          </div>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))", gap: 10 }}>
+            <Link href="/settings" className="btn btn-secondary btn-sm" style={{ justifyContent: "space-between" }}>
+              <span>1. Generate API Key (vlr_sk_...)</span>
+              <span>→</span>
+            </Link>
+            <Link href="/connect" className="btn btn-primary btn-sm" style={{ justifyContent: "space-between" }}>
+              <span>2. Wrap &amp; Connect First Agent</span>
+              <span>→</span>
+            </Link>
+            <Link href="/sandbox" className="btn btn-secondary btn-sm" style={{ justifyContent: "space-between" }}>
+              <span>3. Run Pre-Exec Simulation</span>
+              <span>→</span>
+            </Link>
+          </div>
+        </div>
+      )}
 
       {/* Core Telemetry Cards */}
       <div className="stats-grid">

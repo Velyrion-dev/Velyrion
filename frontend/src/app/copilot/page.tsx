@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useState, useRef } from "react";
+import React, { useEffect, useState, useRef } from "react";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import {
@@ -27,6 +27,41 @@ const SUGGESTIONS = [
   "What is our regulatory compliance status?",
   "Show me recent anomaly patterns and trends",
 ];
+
+function renderInlineMarkdown(text: string): React.ReactNode {
+  const parts = text.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
+  return parts.map((part, idx) => {
+    if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
+      return <strong key={idx}>{part.slice(2, -2)}</strong>;
+    }
+    if (part.startsWith("`") && part.endsWith("`") && part.length > 2) {
+      return (
+        <code
+          key={idx}
+          style={{
+            padding: "1px 5px",
+            borderRadius: 4,
+            background: "rgba(59,130,246,0.12)",
+            color: "var(--accent-cyan)",
+            fontSize: "0.9em",
+          }}
+        >
+          {part.slice(1, -1)}
+        </code>
+      );
+    }
+    return <React.Fragment key={idx}>{part}</React.Fragment>;
+  });
+}
+
+function renderCopilotContent(text: string): React.ReactNode {
+  return text.split("\n").map((line, i, arr) => (
+    <React.Fragment key={i}>
+      {renderInlineMarkdown(line)}
+      {i < arr.length - 1 && <br />}
+    </React.Fragment>
+  ));
+}
 
 export default function CopilotPage() {
   const { user } = useAuth();
@@ -111,8 +146,8 @@ export default function CopilotPage() {
                     {new Date(m.timestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
                   </span>
                 </div>
-                <div className="cp-msg-content" style={{ whiteSpace: "pre-wrap", lineHeight: 1.6 }}>
-                  {m.content}
+                <div className="cp-msg-content" style={{ lineHeight: 1.65 }}>
+                  {renderCopilotContent(m.content)}
                 </div>
                 {m.dataPoints !== undefined && m.dataPoints > 0 && (
                   <div style={{ marginTop: 8, fontSize: 10, color: "var(--text-muted)", display: "flex", alignItems: "center", gap: 4 }}>

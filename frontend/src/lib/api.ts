@@ -21,9 +21,12 @@ async function fetchAPI<T>(path: string, options?: RequestInit, isRetry = false)
   };
   if (token) headers["Authorization"] = `Bearer ${token}`;
 
+  const signal = options?.signal ?? (typeof AbortSignal !== "undefined" && "timeout" in AbortSignal ? AbortSignal.timeout(15000) : undefined);
+
   const res = await fetch(`${API_BASE}${path}`, {
     ...options,
     headers,
+    signal,
   });
 
   if (!res.ok) {
@@ -33,10 +36,14 @@ async function fetchAPI<T>(path: string, options?: RequestInit, isRetry = false)
         if (!isRefreshing) {
           isRefreshing = true;
           try {
+            const refreshSignal = typeof AbortSignal !== "undefined" && "timeout" in AbortSignal
+              ? AbortSignal.timeout(15000)
+              : undefined;
             const refreshRes = await fetch(`${API_BASE}/api/auth/refresh`, {
               method: "POST",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({ refresh_token: refreshToken }),
+              signal: refreshSignal,
             });
             if (refreshRes.ok) {
               const data = await refreshRes.json();

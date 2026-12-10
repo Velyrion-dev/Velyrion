@@ -2,6 +2,7 @@
 import React, { useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { useAuth } from "@/lib/auth";
 import UserMenu from "./UserMenu";
 import ThemeToggle from "./ThemeToggle";
 import {
@@ -121,6 +122,7 @@ const EXTENDED_MODULES: NavItem[] = [
 
 export default function Sidebar({ className = "" }: { className?: string }) {
   const pathname = usePathname();
+  const { user } = useAuth();
 
   // Auto-expand specialized modules if currently on one of their pages
   const isExtendedActive = EXTENDED_MODULES.some(
@@ -152,7 +154,9 @@ export default function Sidebar({ className = "" }: { className?: string }) {
                 ? "UAT"
                 : process.env.NEXT_PUBLIC_APP_ENV === "dev"
                 ? "DEV"
-                : "Enterprise"}
+                : (user?.org?.plan
+                    ? user.org.plan.charAt(0).toUpperCase() + user.org.plan.slice(1)
+                    : "Starter")}
             </span>
           </h1>
           <p>Agent Governance Layer</p>

@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useState, useCallback } from "react";
+import Link from "next/link";
 import { api, Agent, AgentHealth } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import {
@@ -294,7 +295,23 @@ export default function LeaderboardPage() {
               </tr>
             </thead>
             <tbody>
-              {sorted.map((r, i) => {
+              {sorted.length === 0 ? (
+                <tr>
+                  <td colSpan={9} style={{ textAlign: "center", padding: "40px 16px", color: "var(--text-muted)" }}>
+                    <div style={{ fontWeight: 700, fontSize: 15, color: "var(--text-primary)", marginBottom: 6 }}>
+                      No agents benchmarked yet
+                    </div>
+                    <p style={{ fontSize: 13, margin: "0 auto 14px", maxWidth: 440 }}>
+                      Once agents are registered and emitting telemetry, efficiency ratios, health scores, and rankings populate automatically.
+                    </p>
+                    <div style={{ display: "flex", justifyContent: "center", gap: 10 }}>
+                      <Link href="/connect" className="btn btn-primary btn-sm">Connect Agent</Link>
+                      <Link href="/sandbox" className="btn btn-ghost btn-sm">Run Simulation</Link>
+                    </div>
+                  </td>
+                </tr>
+              ) : (
+              sorted.map((r, i) => {
                 const healthColor = r.health >= 80 ? "var(--accent-green)" : r.health >= 50 ? "var(--accent-yellow)" : "var(--accent-red)";
                 return (
                   <tr key={r.agent.agent_id}>
@@ -322,7 +339,8 @@ export default function LeaderboardPage() {
                     </td>
                   </tr>
                 );
-              })}
+              })
+              )}
             </tbody>
           </table>
         </div>

@@ -44,25 +44,36 @@ export default function TrustRegistryPage() {
   const [filterTier, setFilterTier] = useState<string>("all");
   const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
 
+  const [error, setError] = useState<string | null>(null);
+
   const loadData = useCallback(async () => {
     setLoading(true);
+    setError(null);
     try {
-      const [fetchedAgents, fetchedRegistry] = await Promise.all([
-        api.getAgents().catch(() => []),
-        api.getTrustRegistry(filterTier === "all" ? undefined : filterTier).catch(() => []),
+      const [agentsRes, registryRes] = await Promise.allSettled([
+        api.getAgents(),
+        api.getTrustRegistry(filterTier === "all" ? undefined : filterTier),
       ]);
+
+      const fetchedAgents = agentsRes.status === "fulfilled" ? agentsRes.value : [];
+      const fetchedRegistry = registryRes.status === "fulfilled" ? registryRes.value : [];
+
+      if (agentsRes.status === "rejected" && registryRes.status === "rejected") {
+        const reason = registryRes.reason instanceof Error ? registryRes.reason.message : "Failed to load trust registry";
+        setError(reason);
+      }
 
       setAgents(fetchedAgents);
       setRegistryEntries(fetchedRegistry);
-      if (fetchedRegistry.length > 0 && !selectedAgentId) {
-        setSelectedAgentId(fetchedRegistry[0].agent_id);
+      if (fetchedRegistry.length > 0) {
+        setSelectedAgentId(prev => prev || fetchedRegistry[0].agent_id);
       }
     } catch (e) {
-      console.error("Trust registry fetch error:", e);
+      setError(e instanceof Error ? e.message : "Trust registry fetch error");
     } finally {
       setLoading(false);
     }
-  }, [filterTier, selectedAgentId]);
+  }, [filterTier]);
 
   useEffect(() => {
     loadData();
@@ -122,6 +133,13 @@ export default function TrustRegistryPage() {
           <RefreshCw style={{ width: 14, height: 14 }} />
         </button>
       </div>
+
+      {error && (
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, padding: "10px 14px", borderRadius: 8, background: "rgba(239,68,68,0.08)", border: "1px solid rgba(239,68,68,0.25)", color: "var(--accent-red)", fontSize: 13 }}>
+          <span>{error}</span>
+          <button className="btn btn-secondary btn-sm" onClick={() => loadData()}>Retry</button>
+        </div>
+      )}
 
       <div className="an-kpi-row" style={{ gridTemplateColumns: "repeat(4, 1fr)" }}>
         <div className="an-kpi blue">
