@@ -9,8 +9,9 @@ interface ReplayData {
     risk_breakdown: Record<string, number>; first_event: string; last_event: string;
   };
   timeline: AuditEvent[];
-  violations: { violation_id: number; type: string; description: string; severity: string; action_taken: string; created_at: string }[];
+  violations: { violation_id: number; type: string; description: string; severity: string; action_taken: string; resolved?: boolean; created_at: string }[];
   anomalies: { anomaly_id: number; type: string; description: string; risk_level: string; detected_at: string }[];
+  empty_reason?: string | null;
 }
 
 function formatTS(ts: string) {
@@ -24,21 +25,33 @@ export default function ReplayPage() {
   const [replay, setReplay] = useState<ReplayData | null>(null);
   const [expandedEvent, setExpandedEvent] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [agentsError, setAgentsError] = useState<string | null>(null);
   const [playingIdx, setPlayingIdx] = useState(-1);
   const [isPlaying, setIsPlaying] = useState(false);
 
-  useEffect(() => { api.getAgents().then(setAgents); }, []);
+  useEffect(() => {
+    api.getAgents()
+      .then((list) => { setAgents(list); setAgentsError(null); })
+      .catch((err) => setAgentsError(err instanceof Error ? err.message : "Failed to load agents"));
+  }, []);
 
   const loadReplay = async (agentId: string) => {
     setSelectedAgent(agentId);
-    setLoading(true);
+    setError(null);
     setReplay(null);
     setPlayingIdx(-1);
+    setIsPlaying(false);
+    if (!agentId) return;
+    setLoading(true);
     try {
       const data = await api.getAgentReplay(agentId);
       setReplay(data);
-    } catch { /* empty */ }
-    setLoading(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to load forensic replay for this agent.");
+    } finally {
+      setLoading(false);
+    }
   };
 
   // Auto-play: step through timeline
@@ -72,7 +85,7 @@ export default function ReplayPage() {
             </option>
           ))}
         </select>
-        {replay && !isPlaying && (
+        {replay && replay.timeline.length > 0 && !isPlaying && (
           <button className="btn btn-success btn-sm" onClick={startReplay}>Play Replay</button>
         )}
         {isPlaying && (
@@ -81,11 +94,41 @@ export default function ReplayPage() {
         {replay && (
           <span className="timestamp">{replay.timeline.length} events · {replay.violations.length} violations</span>
         )}
+        {selectedAgent && !loading && error && (
+          <button className="btn btn-secondary btn-sm" onClick={() => loadReplay(selectedAgent)}>Retry</button>
+        )}
       </div>
+
+      {agentsError && (
+        <div className="card" style={{ padding: "12px 16px", marginBottom: 16, borderColor: "rgba(239,68,68,0.35)", color: "var(--accent-red)", fontSize: 13 }}>
+          Could not load agent list: {agentsError}
+        </div>
+      )}
+
+      {error && (
+        <div className="card" style={{ padding: "14px 18px", marginBottom: 16, borderColor: "rgba(239,68,68,0.35)", background: "rgba(239,68,68,0.08)", display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
+          <div>
+            <div style={{ fontWeight: 700, fontSize: 13, color: "var(--accent-red)" }}>Replay unavailable</div>
+            <div style={{ fontSize: 12, color: "var(--text-secondary)", marginTop: 2 }}>{error}</div>
+          </div>
+          {selectedAgent && (
+            <button className="btn btn-secondary btn-sm" onClick={() => loadReplay(selectedAgent)}>Retry</button>
+          )}
+        </div>
+      )}
 
       {loading && <div style={{ textAlign: "center", padding: 60, color: "var(--text-muted)" }}>Loading forensic data...</div>}
 
-      {replay && (
+      {replay && replay.timeline.length === 0 && (
+        <div className="card" style={{ padding: 48, textAlign: "center", color: "var(--text-muted)", marginBottom: 20 }}>
+          <h3 style={{ margin: "0 0 8px", color: "var(--text-primary)" }}>No replayable events for {replay.session.agent_name}</h3>
+          <p style={{ margin: 0, fontSize: 13 }}>
+            {replay.empty_reason || "No audit events have been recorded for this agent yet."}
+          </p>
+        </div>
+      )}
+
+      {replay && replay.timeline.length > 0 && (
         <>
           {/* Session Summary Cards */}
           <div className="stats-grid" style={{ marginBottom: 24 }}>
@@ -179,13 +222,13 @@ export default function ReplayPage() {
                           <div>
                             <strong style={{ color: "var(--accent-cyan)" }}>Input:</strong>
                             <pre style={{ marginTop: 4, whiteSpace: "pre-wrap", color: "var(--text-muted)", fontSize: 11, maxHeight: 120, overflow: "auto" }}>
-                              {event.input_data || "(none)"}
+                              {event.input_data || "(metadata-only event — no input payload captured)"}
                             </pre>
                           </div>
                           <div>
                             <strong style={{ color: "var(--accent-green)" }}>Output:</strong>
                             <pre style={{ marginTop: 4, whiteSpace: "pre-wrap", color: "var(--text-muted)", fontSize: 11, maxHeight: 120, overflow: "auto" }}>
-                              {event.output_data || "(none)"}
+                              {event.output_data || "(metadata-only event — no output payload captured)"}
                             </pre>
                           </div>
                         </div>
@@ -239,7 +282,7 @@ export default function ReplayPage() {
         </>
       )}
 
-      {!replay && !loading && (
+      {!replay && !loading && !error && !selectedAgent && (
         <div style={{ textAlign: "center", padding: 80, color: "var(--text-muted)" }}>
           <div style={{ fontSize: 48, marginBottom: 16 }}></div>
           <h3>Select an agent to begin forensic replay</h3>

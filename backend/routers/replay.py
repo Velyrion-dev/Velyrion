@@ -9,6 +9,7 @@ from models import AuditLog, Agent, Violation, Anomaly, User
 from pydantic import BaseModel
 from datetime import datetime
 from auth import get_current_user
+from routers.user_scope import get_user_agent_ids
 import logging, traceback
 
 logger = logging.getLogger("velyrion.replay")
@@ -84,33 +85,6 @@ async def get_agent_replay(
         result = await db.execute(stmt)
         events = result.scalars().all()
 
-        if not events:
-            raise HTTPException(404, f"No events found for agent '{agent_id}'")
-
-        # Build timeline
-        timeline = [TimelineEvent.model_validate(e) for e in events]
-
-        # Calculate session stats
-        total_tokens = sum(e.token_cost for e in events)
-        total_cost = sum(e.compute_cost_usd for e in events)
-        avg_conf = sum(e.confidence_score for e in events) / len(events)
-        risk_breakdown = {}
-        for e in events:
-            level = e.risk_level.value if hasattr(e.risk_level, 'value') else str(e.risk_level)
-            risk_breakdown[level] = risk_breakdown.get(level, 0) + 1
-
-        session = AgentSession(
-            agent_id=agent_id,
-            agent_name=agent.agent_name,
-            total_events=len(events),
-            total_tokens=total_tokens,
-            total_cost_usd=round(total_cost, 4),
-            avg_confidence=round(avg_conf, 3),
-            risk_breakdown=risk_breakdown,
-            first_event=events[0].timestamp,
-            last_event=events[-1].timestamp,
-        )
-
         # Get violations
         v_stmt = (
             select(Violation)
@@ -126,6 +100,7 @@ async def get_agent_replay(
                 "description": v.description,
                 "severity": v.severity.value if hasattr(v.severity, 'value') else str(v.severity),
                 "action_taken": v.action_taken,
+                "resolved": bool(v.resolved),
                 "created_at": v.timestamp.isoformat(),
             }
             for v in v_result.scalars().all()
@@ -142,7 +117,7 @@ async def get_agent_replay(
         anomalies = [
             {
                 "anomaly_id": a.anomaly_id,
-                "type": a.anomaly_type,
+                "type": a.anomaly_type.value if hasattr(a.anomaly_type, 'value') else str(a.anomaly_type),
                 "description": a.description,
                 "risk_level": a.risk_level.value if hasattr(a.risk_level, 'value') else str(a.risk_level),
                 "detected_at": a.timestamp.isoformat(),
@@ -150,11 +125,72 @@ async def get_agent_replay(
             for a in a_result.scalars().all()
         ]
 
+        if not events:
+            return {
+                "session": {
+                    "agent_id": agent_id,
+                    "agent_name": agent.agent_name,
+                    "total_events": 0,
+                    "total_tokens": 0,
+                    "total_cost_usd": 0.0,
+                    "avg_confidence": 0.0,
+                    "risk_breakdown": {},
+                    "first_event": None,
+                    "last_event": None,
+                },
+                "timeline": [],
+                "violations": violations,
+                "anomalies": anomalies,
+                "empty_reason": f"No governed audit events have been recorded for '{agent.agent_name}' yet.",
+            }
+
+        # Build timeline safely (metadata-only events may omit input_data / output_data)
+        timeline = [
+            TimelineEvent(
+                event_id=str(e.event_id),
+                timestamp=e.timestamp,
+                agent_id=e.agent_id,
+                agent_name=e.agent_name or agent.agent_name,
+                task_description=e.task_description or "",
+                tool_used=e.tool_used or "",
+                input_data=e.input_data or "",
+                output_data=e.output_data or "",
+                confidence_score=float(e.confidence_score or 0.0),
+                duration_ms=int(e.duration_ms or 0),
+                token_cost=int(e.token_cost or 0),
+                compute_cost_usd=float(e.compute_cost_usd or 0.0),
+                risk_level=e.risk_level.value if hasattr(e.risk_level, "value") else str(e.risk_level),
+                human_in_loop=bool(e.human_in_loop),
+            )
+            for e in events
+        ]
+
+        # Calculate session stats
+        total_tokens = sum(t.token_cost for t in timeline)
+        total_cost = sum(t.compute_cost_usd for t in timeline)
+        avg_conf = sum(t.confidence_score for t in timeline) / len(timeline)
+        risk_breakdown: dict[str, int] = {}
+        for t in timeline:
+            risk_breakdown[t.risk_level] = risk_breakdown.get(t.risk_level, 0) + 1
+
+        session = AgentSession(
+            agent_id=agent_id,
+            agent_name=agent.agent_name,
+            total_events=len(timeline),
+            total_tokens=total_tokens,
+            total_cost_usd=round(total_cost, 4),
+            avg_confidence=round(avg_conf, 3),
+            risk_breakdown=risk_breakdown,
+            first_event=timeline[0].timestamp,
+            last_event=timeline[-1].timestamp,
+        )
+
         return {
             "session": session.model_dump(),
             "timeline": [t.model_dump() for t in timeline],
             "violations": violations,
             "anomalies": anomalies,
+            "empty_reason": None,
         }
 
     except HTTPException:

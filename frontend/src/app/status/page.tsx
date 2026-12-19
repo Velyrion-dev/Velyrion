@@ -158,7 +158,7 @@ export default function StatusPage() {
         status: ok ? (agentsLatency > 3000 ? "degraded" : "operational") : "degraded",
         latencyMs: res ? agentsLatency : (results[0]?.latencyMs || 0),
         probeSource: token ? "Browser -> GET /api/agents (network + DB RTT)" : "Derived from /health (unauthenticated)",
-        sampleOkRate: ok ? 100 : 0,
+        sampleOkRate: ok ? (agentsLatency > 3000 ? 90 : 100) : 0,
       });
     } catch {
       results.push({
@@ -185,7 +185,7 @@ export default function StatusPage() {
         status: ok ? (eventsLatency > 3000 ? "degraded" : "operational") : "degraded",
         latencyMs: res ? eventsLatency : (results[0]?.latencyMs || 0),
         probeSource: token ? "Browser -> GET /api/events?limit=1 (network + DB RTT)" : "Derived from /health (unauthenticated)",
-        sampleOkRate: ok ? 100 : 0,
+        sampleOkRate: ok ? (eventsLatency > 3000 ? 90 : 100) : 0,
       });
     } catch {
       results.push({
@@ -199,21 +199,22 @@ export default function StatusPage() {
     }
 
     // Gateway-derived engines (not independently probed from browser)
+    const anyDepIssue = results.some((r) => r.status === "down" || r.status === "degraded");
     results.push({
-      name: "Behavioral Drift Analyzer",
+      name: "Behavioral Drift Analyzer (Gateway-derived)",
       key: "anomaly",
-      status: results[0].status === "operational" ? "operational" : "degraded",
+      status: results[0].status === "down" ? "down" : anyDepIssue ? "degraded" : "operational",
       latencyMs: results[0].latencyMs,
-      probeSource: "Derived from Core REST Gateway probe",
+      probeSource: "Not independently probed — derived from Core Gateway & Registry checks",
       sampleOkRate: results[0].sampleOkRate,
     });
 
     results.push({
-      name: "Guardrail Alert Dispatcher",
+      name: "Guardrail Alert Dispatcher (Gateway-derived)",
       key: "alerts",
-      status: results[0].status === "operational" ? "operational" : "degraded",
+      status: results[0].status === "down" ? "down" : anyDepIssue ? "degraded" : "operational",
       latencyMs: results[0].latencyMs,
-      probeSource: "Derived from Core REST Gateway probe",
+      probeSource: "Not independently probed — derived from Core Gateway & Audit checks",
       sampleOkRate: results[0].sampleOkRate,
     });
 

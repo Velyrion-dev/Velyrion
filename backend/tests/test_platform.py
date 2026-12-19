@@ -761,3 +761,114 @@ def test_multicloud_refund_hitl_resume_mcp_parity_workload_oidc_quota_and_sample
             assert r_clr.json()["deleted"] == 4
 
     _run(scenario())
+
+
+def test_replay_compare_and_suspended_certification_guards():
+    """Verify Replay/Compare endpoints work without NameError and LOCKED/CRITICAL agents cannot be Certified/Verified."""
+    from database import async_session
+    from models import Agent, AgentStatus
+
+    async def scenario():
+        async with _client() as client:
+            r_signup = await client.post("/api/auth/signup", json={
+                "name": "Replay Audit Owner",
+                "email": "replay-owner@orgc.example.com",
+                "password": "StrongPassword123!",
+            })
+            assert r_signup.status_code == 200, r_signup.text
+            tok = r_signup.json()["access_token"]
+
+            r_key = await client.post("/api/api-keys", headers=_auth_header(tok), json={"name": "Replay Key"})
+            assert r_key.status_code == 201
+            sdk_key = r_key.json()["secret_key"]
+
+            # Agent A: ACTIVE with 1 metadata-only event (no input_data/output_data)
+            ag_a = (await client.post("/api/agents", headers=_auth_header(tok), json={
+                "agent_name": "replay-active-a",
+                "department": "Ops",
+                "allowed_tools": ["read_invoice"],
+            })).json()["agent_id"]
+
+            # Agent B: will be LOCKED after recording actions (high historical score, suspended certification)
+            ag_b = (await client.post("/api/agents", headers=_auth_header(tok), json={
+                "agent_name": "replay-locked-b",
+                "department": "Edge",
+                "allowed_tools": ["read_invoice"],
+            })).json()["agent_id"]
+
+            # Agent C: zero events -> Replay returns 200 with empty timeline + reason
+            ag_c = (await client.post("/api/agents", headers=_auth_header(tok), json={
+                "agent_name": "replay-empty-c",
+                "department": "Lab",
+                "allowed_tools": ["read_invoice"],
+            })).json()["agent_id"]
+
+            r_ev_a = await client.post("/api/agent/event", headers={"x-api-key": sdk_key}, json={
+                "agent_id": ag_a,
+                "task_description": "Read invoice metadata only",
+                "tool_used": "read_invoice",
+                "confidence_score": 0.96,
+            })
+            assert r_ev_a.status_code == 201
+
+            r_ev_b = await client.post("/api/agent/event", headers={"x-api-key": sdk_key}, json={
+                "agent_id": ag_b,
+                "task_description": "Normal telemetry before quarantine",
+                "tool_used": "read_invoice",
+                "confidence_score": 0.95,
+            })
+            assert r_ev_b.status_code == 201
+
+            # Lock Agent B (simulating kill-switch quarantine)
+            async with async_session() as db:
+                row_b = await db.get(Agent, ag_b)
+                row_b.status = AgentStatus.LOCKED
+                row_b.total_actions = 800
+                row_b.total_violations = 1
+                row_a = await db.get(Agent, ag_a)
+                row_a.total_actions = 800
+                await db.commit()
+
+            # 1. Replay returns 200 with timeline for active and locked agents
+            rep_a = await client.get(f"/api/replay/{ag_a}", headers=_auth_header(tok))
+            assert rep_a.status_code == 200, rep_a.text
+            assert len(rep_a.json()["timeline"]) == 1
+
+            rep_b = await client.get(f"/api/replay/{ag_b}", headers=_auth_header(tok))
+            assert rep_b.status_code == 200, rep_b.text
+            assert len(rep_b.json()["timeline"]) == 1
+
+            # 2. Empty agent Replay returns 200 with explicit empty_reason
+            rep_c = await client.get(f"/api/replay/{ag_c}", headers=_auth_header(tok))
+            assert rep_c.status_code == 200, rep_c.text
+            assert rep_c.json()["timeline"] == []
+            assert rep_c.json()["empty_reason"]
+
+            # 3. Compare endpoint succeeds for two in-scope agents
+            cmp_res = await client.get(f"/api/replay/compare/{ag_a}/{ag_b}", headers=_auth_header(tok))
+            assert cmp_res.status_code == 200, cmp_res.text
+            assert ag_a in cmp_res.json()["comparison"]
+            assert ag_b in cmp_res.json()["comparison"]
+
+            # 4. Recompute Governance Score & Trust Registry -> LOCKED agent MUST be suspended & uncertified
+            assert (await client.post("/api/governance-score/recompute", headers=_auth_header(tok))).status_code == 200
+            scores = (await client.get("/api/governance-score", headers=_auth_header(tok))).json()
+            sc_a = next(s for s in scores if s["agent_id"] == ag_a)
+            sc_b = next(s for s in scores if s["agent_id"] == ag_b)
+            assert sc_a["certified"] is True
+            assert sc_a["certification_status"] == "CERTIFIED"
+            assert sc_b["overall_score"] >= 80
+            assert sc_b["certified"] is False
+            assert sc_b["suspended"] is True
+            assert sc_b["certification_status"] == "SUSPENDED"
+
+            assert (await client.post("/api/trust-registry/rebuild", headers=_auth_header(tok))).status_code == 200
+            tr = (await client.get("/api/trust-registry", headers=_auth_header(tok))).json()
+            tr_a = next(e for e in tr if e["agent_id"] == ag_a)
+            tr_b = next(e for e in tr if e["agent_id"] == ag_b)
+            assert tr_a["verified"] is True
+            assert tr_b["verified"] is False
+            assert tr_b["suspended"] is True
+            assert tr_b["tier"] == "suspended"
+
+    _run(scenario())

@@ -271,13 +271,20 @@ export default function DashboardPage() {
               Dismiss
             </button>
           </div>
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))", gap: 10 }}>
-            <Link href="/settings" className="btn btn-secondary btn-sm" style={{ justifyContent: "space-between" }}>
-              <span>1. Generate API Key / OIDC</span>
-              <span>→</span>
-            </Link>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 10 }}>
+            {canRegisterAgents ? (
+              <Link href="/settings" className="btn btn-secondary btn-sm" style={{ justifyContent: "space-between" }}>
+                <span>1. Generate API Key / OIDC (Admin)</span>
+                <span>→</span>
+              </Link>
+            ) : (
+              <Link href="/policies" className="btn btn-secondary btn-sm" style={{ justifyContent: "space-between" }}>
+                <span>1. Review Policies (Viewer OK · Keys: Admin)</span>
+                <span>→</span>
+              </Link>
+            )}
             <Link href="/connect" className="btn btn-primary btn-sm" style={{ justifyContent: "space-between" }}>
-              <span>2. Connect AWS / Azure / GCP Agent</span>
+              <span>{canRegisterAgents ? "2. Connect AWS / Azure / GCP Agent" : "2. Read Connector Guides (Viewer OK)"}</span>
               <span>→</span>
             </Link>
             {canRegisterAgents ? (
@@ -303,12 +310,17 @@ export default function DashboardPage() {
                 <span>⚡</span>
               </button>
             ) : (
-              <Link href="/sandbox" className="btn btn-secondary btn-sm" style={{ justifyContent: "space-between" }}>
-                <span>3. View Policy Sandbox</span>
+              <Link href="/docs" className="btn btn-secondary btn-sm" style={{ justifyContent: "space-between" }}>
+                <span>3. Explore API Docs (Sandbox: Operator+)</span>
                 <span>→</span>
               </Link>
             )}
           </div>
+          {!canRegisterAgents && (
+            <div style={{ marginTop: 10, fontSize: 12, color: "var(--text-muted)" }}>
+              Your account has read-only <strong>Viewer</strong> access. Ask an Organization <strong>Admin</strong> or <strong>Operator</strong> to generate credentials, enroll an agent, or run Sandbox simulations.
+            </div>
+          )}
           {sampleError && (
             <div style={{ marginTop: 10, fontSize: 12, color: "var(--accent-red)" }}>{sampleError}</div>
           )}
