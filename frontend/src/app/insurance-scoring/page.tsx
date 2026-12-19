@@ -110,8 +110,8 @@ export default function InsuranceScoringPage() {
             <TrendingUp style={{ width: 18, height: 18 }} />
           </div>
           <div className="an-kpi-data">
-            <div className="an-kpi-value">{avgRisk}</div>
-            <div className="an-kpi-label">Fleet Underwriting Score</div>
+            <div className="an-kpi-value">{profiles.length > 0 ? avgRisk : "—"}</div>
+            <div className="an-kpi-label">{profiles.length > 0 ? "Fleet Underwriting Score" : "Underwriting Score (No Inputs)"}</div>
           </div>
         </div>
         <div className="an-kpi yellow">
@@ -119,7 +119,7 @@ export default function InsuranceScoringPage() {
             <DollarSign style={{ width: 18, height: 18 }} />
           </div>
           <div className="an-kpi-data">
-            <div className="an-kpi-value">${fmt(Math.round(totalPremiums))}</div>
+            <div className="an-kpi-value">{profiles.length > 0 ? `$${fmt(Math.round(totalPremiums))}` : "Unavailable"}</div>
             <div className="an-kpi-label">Est. Annual Premium</div>
           </div>
         </div>
@@ -128,7 +128,7 @@ export default function InsuranceScoringPage() {
             <PiggyBank style={{ width: 18, height: 18 }} />
           </div>
           <div className="an-kpi-data">
-            <div className="an-kpi-value">${fmt(Math.round(totalSavings))}</div>
+            <div className="an-kpi-value">{profiles.length > 0 ? `$${fmt(Math.round(totalSavings))}` : "Unavailable"}</div>
             <div className="an-kpi-label">Governance Discounts</div>
           </div>
         </div>
@@ -137,7 +137,7 @@ export default function InsuranceScoringPage() {
             <ShieldAlert style={{ width: 18, height: 18 }} />
           </div>
           <div className="an-kpi-data">
-            <div className="an-kpi-value">{profiles.filter(p => p.tier === "low").length}</div>
+            <div className="an-kpi-value">{profiles.length > 0 ? profiles.filter(p => p.tier === "low").length : "—"}</div>
             <div className="an-kpi-label">Preferred Tier Agents</div>
           </div>
         </div>

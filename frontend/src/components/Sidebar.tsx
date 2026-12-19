@@ -1,5 +1,5 @@
 "use client";
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useAuth } from "@/lib/auth";
@@ -129,6 +129,57 @@ export default function Sidebar({ className = "" }: { className?: string }) {
     (item) => pathname === item.href || pathname.startsWith(item.href + "/")
   );
   const [extendedOpen, setExtendedOpen] = useState(isExtendedActive);
+  const [nodeHealth, setNodeHealth] = useState<{
+    state: "checking" | "operational" | "degraded" | "down";
+    label: string;
+    checkedAt: string;
+  }>({ state: "checking", label: "Checking Gateway & Registry...", checkedAt: "" });
+
+  useEffect(() => {
+    let active = true;
+    const apiBase = process.env.NEXT_PUBLIC_API_URL || "https://velyrion.onrender.com";
+
+    const probe = async () => {
+      const token = typeof window !== "undefined" ? localStorage.getItem("velyrion_access_token") : null;
+      const nowLabel = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+      try {
+        const gwRes = await fetch(`${apiBase}/health`, { signal: AbortSignal.timeout(8000) });
+        if (!gwRes.ok) {
+          if (active) setNodeHealth({ state: "degraded", label: "Gateway Degraded", checkedAt: nowLabel });
+          return;
+        }
+        if (token) {
+          const agStart = Date.now();
+          const agRes = await fetch(`${apiBase}/api/agents`, {
+            headers: { Authorization: `Bearer ${token}` },
+            signal: AbortSignal.timeout(8000),
+          });
+          const agMs = Date.now() - agStart;
+          if (!agRes.ok) {
+            if (active) setNodeHealth({ state: "degraded", label: "Registry Dependency Error", checkedAt: nowLabel });
+            return;
+          }
+          if (agMs > 3000) {
+            if (active) setNodeHealth({ state: "degraded", label: `Registry Slow (${(agMs / 1000).toFixed(1)}s)`, checkedAt: nowLabel });
+            return;
+          }
+        }
+        if (active) {
+          setNodeHealth({
+            state: "operational",
+            label: token ? "Gateway & Registry OK" : "Core Gateway OK",
+            checkedAt: nowLabel,
+          });
+        }
+      } catch {
+        if (active) setNodeHealth({ state: "down", label: "Gateway Unreachable", checkedAt: nowLabel });
+      }
+    };
+
+    probe();
+    const timer = setInterval(probe, 60000);
+    return () => { active = false; clearInterval(timer); };
+  }, []);
 
   return (
     <aside className={`sidebar ${className}`}>
@@ -237,19 +288,45 @@ export default function Sidebar({ className = "" }: { className?: string }) {
           >
             ← Marketing Site
           </Link>
-          <div
+          <Link
+            href="/status"
+            title={nodeHealth.checkedAt ? `Last probed at ${nodeHealth.checkedAt} — click for System Health` : "View System Health"}
             style={{
               fontSize: 10,
-              color: "var(--text-muted)",
+              color:
+                nodeHealth.state === "down"
+                  ? "#ef4444"
+                  : nodeHealth.state === "degraded"
+                  ? "#f59e0b"
+                  : "var(--text-muted)",
               display: "flex",
               alignItems: "center",
               gap: 6,
               justifyContent: "center",
+              textDecoration: "none",
             }}
           >
-            <span className="pulse-dot pulse-green" />
-            Governance Node Operational
-          </div>
+            <span
+              className={`pulse-dot ${
+                nodeHealth.state === "operational"
+                  ? "pulse-green"
+                  : nodeHealth.state === "down"
+                  ? "pulse-red"
+                  : "pulse-yellow"
+              }`}
+              style={
+                nodeHealth.state === "down"
+                  ? { background: "#ef4444" }
+                  : nodeHealth.state === "degraded" || nodeHealth.state === "checking"
+                  ? { background: "#f59e0b" }
+                  : undefined
+              }
+            />
+            <span>
+              {nodeHealth.label}
+              {nodeHealth.checkedAt ? ` · ${nodeHealth.checkedAt}` : ""}
+            </span>
+          </Link>
         </div>
       </div>
     </aside>

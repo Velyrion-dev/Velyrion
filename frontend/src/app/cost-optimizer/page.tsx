@@ -197,8 +197,10 @@ export default function CostOptimizerPage() {
           <div className="co-rec-list">
             {recommendations.length === 0 ? (
               <div className="an-empty">
-                <CheckCircle2 style={{ width: 24, height: 24, color: "var(--accent-green)", margin: "0 auto 8px" }} />
-                All active agents are operating within target token and cost efficiency parameters.
+                <CheckCircle2 style={{ width: 24, height: 24, color: agents.length === 0 ? "var(--accent-cyan)" : "var(--accent-green)", margin: "0 auto 8px" }} />
+                {agents.length === 0
+                  ? "Insufficient evidence — no active agents or inference spend recorded yet."
+                  : "No optimization alerts triggered across the currently monitored agents."}
               </div>
             ) : (
               recommendations.map((r, i) => {

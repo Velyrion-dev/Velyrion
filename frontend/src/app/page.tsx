@@ -119,7 +119,7 @@ const BUSINESS_PROBLEMS = [
     icon: Scale,
     role: "Head of Compliance & Legal",
     question: "How do we prove to EU AI Act regulators and SOC2 auditors that our agents are safe?",
-    solution: "Every prompt, tool payload, output, and token expenditure is immutably logged into a SHA-256 cryptographically chained audit ledger. Generate 1-click compliance packs mapped directly to EU AI Act Articles 14 & 15, SOC2 CC6.1, and HIPAA.",
+    solution: "By default, event metadata, policy verdicts, tool names, risk levels, and token/cost telemetry are immutably logged into a SHA-256 cryptographically chained audit ledger — raw prompts and tool outputs are excluded unless your organization explicitly enables full-trace payload capture. Generate 1-click compliance packs mapped to EU AI Act Articles 14 & 15, SOC2 CC6.1, and HIPAA (details at /privacy).",
     metricValue: "1-Click",
     metricLabel: "Audit Report Generation",
   },

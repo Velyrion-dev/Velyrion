@@ -4,7 +4,10 @@ from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, delete
 from database import get_db
-from models import Agent, Violation, AuditLog, GovernanceScore, User
+from models import (
+    Agent, AgentStatus, Violation, Incident, AuditLog, GovernanceScore,
+    RiskLevel, ResolutionStatus, User,
+)
 from auth import get_current_user
 from routers.user_scope import get_user_agent_ids, require_operator_access
 from datetime import datetime
@@ -52,10 +55,31 @@ async def compute_scores(db: AsyncSession, target_agent_ids: list[str] | None = 
         reliability = max(0, min(100, 100 - agent.total_violations * 5))
 
         # Risk profile: count critical/high violations
-        crit_stmt = select(func.count()).where(Violation.agent_id == agent.agent_id, Violation.severity == "CRITICAL")
-        high_stmt = select(func.count()).where(Violation.agent_id == agent.agent_id, Violation.severity == "HIGH")
+        crit_stmt = select(func.count()).select_from(Violation).where(
+            Violation.agent_id == agent.agent_id,
+            Violation.severity == RiskLevel.CRITICAL,
+        )
+        high_stmt = select(func.count()).select_from(Violation).where(
+            Violation.agent_id == agent.agent_id,
+            Violation.severity == RiskLevel.HIGH,
+        )
         crit_count = (await db.execute(crit_stmt)).scalar() or 0
         high_count = (await db.execute(high_stmt)).scalar() or 0
+        open_crit_v = (await db.execute(
+            select(func.count()).select_from(Violation).where(
+                Violation.agent_id == agent.agent_id,
+                Violation.severity == RiskLevel.CRITICAL,
+                Violation.resolved == False,  # noqa: E712
+            )
+        )).scalar() or 0
+        open_crit_inc = (await db.execute(
+            select(func.count()).select_from(Incident).where(
+                Incident.agent_id == agent.agent_id,
+                Incident.severity == RiskLevel.CRITICAL,
+                Incident.resolution_status == ResolutionStatus.LOCKED_PENDING_REVIEW,
+            )
+        )).scalar() or 0
+        status_val = agent.status.value if hasattr(agent.status, "value") else str(agent.status)
         risk = max(0, 100 - crit_count * 20 - high_count * 10)
 
         # Track record
@@ -66,11 +90,14 @@ async def compute_scores(db: AsyncSession, target_agent_ids: list[str] | None = 
             reliability * 0.20 + risk * 0.15 + track * 0.10
         )
 
+        # An agent cannot be actively Certified while LOCKED/DEACTIVATED or under an open CRITICAL incident
+        is_suspended = (status_val != AgentStatus.ACTIVE.value) or (open_crit_v > 0) or (open_crit_inc > 0)
+
         score_obj = GovernanceScore(
             agent_id=agent.agent_id,
             overall_score=overall,
             grade=_grade(overall),
-            certified=overall >= 80,
+            certified=(overall >= 80) and (not is_suspended),
             compliance_score=compliance,
             cost_efficiency_score=cost_eff,
             budget_discipline_score=budget,
@@ -101,10 +128,51 @@ async def list_scores(
     scores = result.scalars().all()
     if not scores:
         scores = await compute_scores(db, agent_ids)
-    return [
-        {
+
+    # Enrich with live operating status & open critical incident count
+    agents_rows = (await db.execute(select(Agent).where(Agent.agent_id.in_(agent_ids)))).scalars().all()
+    agent_status_map = {
+        a.agent_id: (a.status.value if hasattr(a.status, "value") else str(a.status))
+        for a in agents_rows
+    }
+    crit_v_rows = (await db.execute(
+        select(Violation.agent_id, func.count())
+        .where(
+            Violation.agent_id.in_(agent_ids),
+            Violation.severity == RiskLevel.CRITICAL,
+            Violation.resolved == False,  # noqa: E712
+        )
+        .group_by(Violation.agent_id)
+    )).all()
+    crit_i_rows = (await db.execute(
+        select(Incident.agent_id, func.count())
+        .where(
+            Incident.agent_id.in_(agent_ids),
+            Incident.severity == RiskLevel.CRITICAL,
+            Incident.resolution_status == ResolutionStatus.LOCKED_PENDING_REVIEW,
+        )
+        .group_by(Incident.agent_id)
+    )).all()
+    open_crit_map: dict[str, int] = {}
+    for aid, cnt in crit_v_rows:
+        open_crit_map[aid] = open_crit_map.get(aid, 0) + int(cnt)
+    for aid, cnt in crit_i_rows:
+        open_crit_map[aid] = open_crit_map.get(aid, 0) + int(cnt)
+
+    payload = []
+    for s in scores:
+        ag_status = agent_status_map.get(s.agent_id, AgentStatus.ACTIVE.value)
+        open_crit = open_crit_map.get(s.agent_id, 0)
+        suspended = (ag_status != AgentStatus.ACTIVE.value) or (open_crit > 0)
+        eff_certified = bool(s.certified) and not suspended
+        cert_status = "SUSPENDED" if suspended else ("CERTIFIED" if eff_certified else "UNCERTIFIED")
+        payload.append({
             "score_id": s.score_id, "agent_id": s.agent_id, "overall_score": s.overall_score,
-            "grade": s.grade, "certified": s.certified,
+            "grade": s.grade, "certified": eff_certified,
+            "certification_status": cert_status,
+            "suspended": suspended,
+            "agent_status": ag_status,
+            "open_critical_incidents": open_crit,
             "dimensions": [
                 {"name": "Compliance", "icon": "shield", "score": s.compliance_score, "weight": 0.25, "description": "Policy adherence & violation rate", "color": "#3b82f6"},
                 {"name": "Cost Efficiency", "icon": "dollar", "score": s.cost_efficiency_score, "weight": 0.15, "description": "Cost per action optimization", "color": "#10b981"},
@@ -114,9 +182,8 @@ async def list_scores(
                 {"name": "Proven Track Record", "icon": "trending", "score": s.track_record_score, "weight": 0.10, "description": "Volume of governed actions", "color": "#06b6d4"},
             ],
             "computed_at": str(s.computed_at),
-        }
-        for s in scores
-    ]
+        })
+    return payload
 
 
 @router.post("/recompute")
