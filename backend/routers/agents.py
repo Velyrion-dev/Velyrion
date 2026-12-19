@@ -6,9 +6,11 @@ from sqlalchemy import select, func
 from database import get_db
 from models import Agent, AgentStatus, User, Organization
 from schemas import AgentCreate, AgentUpdate, AgentResponse
-from auth import get_current_user, decode_token
+from auth import get_current_user, decode_token, load_user_with_membership
 from models import AgentGroupMember, AgentGroupAssignment
-from routers.user_scope import get_user_org_id, get_user_agent_ids, require_operator_access
+from routers.user_scope import (
+    get_user_org_id, get_user_agent_ids, get_admin_org_id_if_full_access, require_operator_access,
+)
 from routers.api_keys import resolve_sdk_org_id
 
 router = APIRouter(prefix="/api/agents", tags=["agents"])
@@ -80,15 +82,19 @@ async def register_agent(
     return agent
 
 
-async def _resolve_agent_viewer(request: Request, db: AsyncSession) -> list[str]:
-    """Allow JWT user OR org-scoped `vlr_sk_...` SDK API key (for SDK CLI)."""
+async def _resolve_agent_filter(request: Request, db: AsyncSession) -> tuple[str | None, list[str] | None]:
+    """
+    Resolve caller scope in minimal DB round-trips.
+    Returns (org_id, allowed_ids):
+    - ("__all__", None) for legacy unscoped SDK key
+    - (org_id, None) for full-org SDK key, workload JWT, or SUPER_ADMIN/ADMIN user
+    - (None, [ids]) for group-scoped OPERATOR/VIEWER or org-less user
+    """
     sdk_org_id = await resolve_sdk_org_id(request, db)
     if sdk_org_id:
         if sdk_org_id == "__legacy__":
-            rows = (await db.execute(select(Agent.agent_id))).all()
-        else:
-            rows = (await db.execute(select(Agent.agent_id).where(Agent.org_id == sdk_org_id))).all()
-        return [r[0] for r in rows]
+            return "__all__", None
+        return sdk_org_id, None
 
     auth_hdr = request.headers.get("authorization", "").strip()
     if not auth_hdr.lower().startswith("bearer "):
@@ -96,15 +102,16 @@ async def _resolve_agent_viewer(request: Request, db: AsyncSession) -> list[str]
     try:
         payload = decode_token(auth_hdr[7:].strip())
         if payload.get("type") == "workload" and payload.get("org_id"):
-            w_org_id = str(payload["org_id"])
-            rows = (await db.execute(select(Agent.agent_id).where(Agent.org_id == w_org_id))).all()
-            return [r[0] for r in rows]
+            return str(payload["org_id"]), None
         if payload.get("type") != "access" or not payload.get("sub"):
             raise HTTPException(status_code=401, detail="Invalid token")
-        user = await db.get(User, payload["sub"])
+        user = await load_user_with_membership(payload["sub"], db)
         if not user:
             raise HTTPException(status_code=401, detail="User not found")
-        return await get_user_agent_ids(user, db)
+        full_org_id = await get_admin_org_id_if_full_access(user, db)
+        if full_org_id:
+            return full_org_id, None
+        return None, await get_user_agent_ids(user, db)
     except HTTPException:
         raise
     except Exception:
@@ -118,10 +125,16 @@ async def list_agents(
     status: str | None = None,
     db: AsyncSession = Depends(get_db),
 ):
-    allowed_ids = await _resolve_agent_viewer(request, db)
-    if not allowed_ids:
+    org_id, allowed_ids = await _resolve_agent_filter(request, db)
+    stmt = select(Agent).order_by(Agent.created_at.desc())
+    if org_id == "__all__":
+        pass
+    elif org_id:
+        stmt = stmt.where(Agent.org_id == org_id)
+    elif allowed_ids:
+        stmt = stmt.where(Agent.agent_id.in_(allowed_ids))
+    else:
         return []
-    stmt = select(Agent).where(Agent.agent_id.in_(allowed_ids)).order_by(Agent.created_at.desc())
     if department:
         stmt = stmt.where(Agent.department == department)
     if status:

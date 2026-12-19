@@ -1,9 +1,11 @@
 """Database configuration — async SQLAlchemy with SQLite (dev) or Neon/PostgreSQL (prod)."""
 
 import os
+import time
 import env_config  # noqa: F401 — loads .env before reading DATABASE_URL
 from urllib.parse import urlparse, parse_qsl, urlencode, urlunparse
-from sqlalchemy import inspect, text
+from sqlalchemy import inspect, text, event
+from sqlalchemy.exc import DisconnectionError
 from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker, AsyncSession
 from sqlalchemy.orm import DeclarativeBase
 
@@ -28,15 +30,18 @@ if "postgresql+asyncpg://" in DATABASE_URL:
             params.append((k, v))
     DATABASE_URL = urlunparse(parsed._replace(query=urlencode(params)))
 
+_is_postgres = "postgresql+asyncpg://" in DATABASE_URL
 _engine_kwargs: dict = {
     "echo": False,
-    "pool_pre_ping": True,
+    "pool_pre_ping": not _is_postgres,
 }
-if "postgresql+asyncpg://" in DATABASE_URL:
-    # Neon serverless closes idle connections after ~5 minutes; recycle proactively at 4 minutes.
+if _is_postgres:
+    # Neon serverless closes idle connections after ~5 minutes; recycle proactively at 3 minutes.
     # Disable asyncpg's prepared statement cache so Neon's PgBouncer transaction pooler never hangs/errors.
+    # Instead of running `SELECT 1` on EVERY checkout (costing ~800ms per warm request over WAN),
+    # we attach an idle-only ping below when a connection has been idle > 30s.
     _engine_kwargs.update({
-        "pool_recycle": 240,
+        "pool_recycle": 180,
         "pool_size": 5,
         "max_overflow": 10,
         "connect_args": {
@@ -46,6 +51,24 @@ if "postgresql+asyncpg://" in DATABASE_URL:
     })
 
 engine = create_async_engine(DATABASE_URL, **_engine_kwargs)
+
+if _is_postgres:
+    _IDLE_PING_SECONDS = 30.0
+
+    @event.listens_for(engine.sync_engine, "checkin")
+    def _record_conn_checkin(dbapi_conn, connection_record):
+        connection_record.info["last_used"] = time.monotonic()
+
+    @event.listens_for(engine.sync_engine, "checkout")
+    def _ping_if_idle(dbapi_conn, connection_record, connection_proxy):
+        last_used = connection_record.info.get("last_used")
+        if last_used is not None and (time.monotonic() - last_used) > _IDLE_PING_SECONDS:
+            try:
+                cur = dbapi_conn.cursor()
+                cur.execute("SELECT 1")
+                cur.close()
+            except Exception as exc:
+                raise DisconnectionError(f"Idle Postgres connection lost: {exc}") from exc
 async_session = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
 
 
