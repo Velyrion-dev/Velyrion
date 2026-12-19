@@ -23,88 +23,140 @@ async def get_dashboard_stats(
 ):
     agent_ids = await get_org_agent_ids(user, db)
 
-    if agent_ids:
-        agents_result = await db.execute(
-            select(Agent).where(Agent.agent_id.in_(agent_ids))
+    if not agent_ids:
+        return DashboardStats(
+            total_agents=0,
+            active_agents=0,
+            locked_agents=0,
+            total_events=0,
+            total_violations=0,
+            total_anomalies=0,
+            total_incidents=0,
+            pending_approvals=0,
+            total_cost_usd=0.0,
+            violations_by_severity={"LOW": 0, "MEDIUM": 0, "HIGH": 0, "CRITICAL": 0},
+            events_last_24h=0,
         )
-        agents = agents_result.scalars().all()
-    else:
-        agents = []
 
-    total_agents = len(agents)
-    active_agents = sum(1 for a in agents if a.status == AgentStatus.ACTIVE)
-    locked_agents = sum(1 for a in agents if a.status == AgentStatus.LOCKED)
+    cutoff = datetime.utcnow() - timedelta(hours=24)
 
-    if agent_ids:
-        # Event count
-        events_count = await db.execute(
-            select(func.count()).select_from(AuditLog).where(AuditLog.agent_id.in_(agent_ids))
+    # Collapse 11 sequential COUNT/SUM round-trips into ONE single SQL query
+    # (critical for cross-region WAN databases like Render <-> Neon)
+    sq_active = (
+        select(func.count())
+        .select_from(Agent)
+        .where(Agent.agent_id.in_(agent_ids), Agent.status == AgentStatus.ACTIVE)
+        .scalar_subquery()
+    )
+    sq_locked = (
+        select(func.count())
+        .select_from(Agent)
+        .where(Agent.agent_id.in_(agent_ids), Agent.status == AgentStatus.LOCKED)
+        .scalar_subquery()
+    )
+    sq_cost = (
+        select(func.coalesce(func.sum(Agent.total_cost_usd), 0.0))
+        .select_from(Agent)
+        .where(Agent.agent_id.in_(agent_ids))
+        .scalar_subquery()
+    )
+    sq_events = (
+        select(func.count())
+        .select_from(AuditLog)
+        .where(AuditLog.agent_id.in_(agent_ids))
+        .scalar_subquery()
+    )
+    sq_recent = (
+        select(func.count())
+        .select_from(AuditLog)
+        .where(AuditLog.agent_id.in_(agent_ids), AuditLog.timestamp >= cutoff)
+        .scalar_subquery()
+    )
+    sq_violations = (
+        select(func.count())
+        .select_from(Violation)
+        .where(Violation.agent_id.in_(agent_ids))
+        .scalar_subquery()
+    )
+    sq_v_low = (
+        select(func.count())
+        .select_from(Violation)
+        .where(Violation.agent_id.in_(agent_ids), Violation.severity == RiskLevel.LOW)
+        .scalar_subquery()
+    )
+    sq_v_med = (
+        select(func.count())
+        .select_from(Violation)
+        .where(Violation.agent_id.in_(agent_ids), Violation.severity == RiskLevel.MEDIUM)
+        .scalar_subquery()
+    )
+    sq_v_high = (
+        select(func.count())
+        .select_from(Violation)
+        .where(Violation.agent_id.in_(agent_ids), Violation.severity == RiskLevel.HIGH)
+        .scalar_subquery()
+    )
+    sq_v_crit = (
+        select(func.count())
+        .select_from(Violation)
+        .where(Violation.agent_id.in_(agent_ids), Violation.severity == RiskLevel.CRITICAL)
+        .scalar_subquery()
+    )
+    sq_anomalies = (
+        select(func.count())
+        .select_from(Anomaly)
+        .where(Anomaly.agent_id.in_(agent_ids))
+        .scalar_subquery()
+    )
+    sq_incidents = (
+        select(func.count())
+        .select_from(Incident)
+        .where(Incident.agent_id.in_(agent_ids))
+        .scalar_subquery()
+    )
+    sq_pending = (
+        select(func.count())
+        .select_from(ApprovalRequest)
+        .where(
+            ApprovalRequest.agent_id.in_(agent_ids),
+            ApprovalRequest.status == ApprovalStatus.PENDING,
         )
-        total_events = events_count.scalar() or 0
+        .scalar_subquery()
+    )
 
-        # Events in last 24h
-        cutoff = datetime.utcnow() - timedelta(hours=24)
-        recent_count = await db.execute(
-            select(func.count()).select_from(AuditLog)
-            .where(AuditLog.agent_id.in_(agent_ids))
-            .where(AuditLog.timestamp >= cutoff)
-        )
-        events_last_24h = recent_count.scalar() or 0
-
-        # Violations
-        violations_count = await db.execute(
-            select(func.count()).select_from(Violation).where(Violation.agent_id.in_(agent_ids))
-        )
-        total_violations = violations_count.scalar() or 0
-
-        # Violations by severity
-        violations_by_severity = {}
-        for level in ["LOW", "MEDIUM", "HIGH", "CRITICAL"]:
-            count_result = await db.execute(
-                select(func.count()).select_from(Violation)
-                .where(Violation.agent_id.in_(agent_ids))
-                .where(Violation.severity == level)
-            )
-            violations_by_severity[level] = count_result.scalar() or 0
-
-        # Anomalies
-        anomalies_count = await db.execute(
-            select(func.count()).select_from(Anomaly).where(Anomaly.agent_id.in_(agent_ids))
-        )
-        total_anomalies = anomalies_count.scalar() or 0
-
-        # Incidents
-        incidents_count = await db.execute(
-            select(func.count()).select_from(Incident).where(Incident.agent_id.in_(agent_ids))
-        )
-        total_incidents = incidents_count.scalar() or 0
-
-        # Pending approvals
-        pending_count = await db.execute(
-            select(func.count()).select_from(ApprovalRequest)
-            .where(ApprovalRequest.agent_id.in_(agent_ids))
-            .where(ApprovalRequest.status == ApprovalStatus.PENDING)
-        )
-        pending_approvals = pending_count.scalar() or 0
-    else:
-        total_events = events_last_24h = total_violations = 0
-        total_anomalies = total_incidents = pending_approvals = 0
-        violations_by_severity = {"LOW": 0, "MEDIUM": 0, "HIGH": 0, "CRITICAL": 0}
-
-    total_cost_usd = sum(a.total_cost_usd for a in agents)
+    row = (await db.execute(select(
+        sq_active.label("active_agents"),
+        sq_locked.label("locked_agents"),
+        sq_cost.label("total_cost_usd"),
+        sq_events.label("total_events"),
+        sq_recent.label("events_last_24h"),
+        sq_violations.label("total_violations"),
+        sq_v_low.label("v_low"),
+        sq_v_med.label("v_med"),
+        sq_v_high.label("v_high"),
+        sq_v_crit.label("v_crit"),
+        sq_anomalies.label("total_anomalies"),
+        sq_incidents.label("total_incidents"),
+        sq_pending.label("pending_approvals"),
+    ))).one()
 
     return DashboardStats(
-        total_agents=total_agents,
-        active_agents=active_agents,
-        locked_agents=locked_agents,
-        total_events=total_events,
-        total_violations=total_violations,
-        total_anomalies=total_anomalies,
-        total_incidents=total_incidents,
-        pending_approvals=pending_approvals,
-        total_cost_usd=round(total_cost_usd, 2),
-        violations_by_severity=violations_by_severity,
-        events_last_24h=events_last_24h,
+        total_agents=len(agent_ids),
+        active_agents=int(row.active_agents or 0),
+        locked_agents=int(row.locked_agents or 0),
+        total_events=int(row.total_events or 0),
+        total_violations=int(row.total_violations or 0),
+        total_anomalies=int(row.total_anomalies or 0),
+        total_incidents=int(row.total_incidents or 0),
+        pending_approvals=int(row.pending_approvals or 0),
+        total_cost_usd=round(float(row.total_cost_usd or 0.0), 2),
+        violations_by_severity={
+            "LOW": int(row.v_low or 0),
+            "MEDIUM": int(row.v_med or 0),
+            "HIGH": int(row.v_high or 0),
+            "CRITICAL": int(row.v_crit or 0),
+        },
+        events_last_24h=int(row.events_last_24h or 0),
     )
 
 

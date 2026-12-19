@@ -1,10 +1,14 @@
 # Render Blueprint — 3 Isolated Environments (dev -> uat -> prod)
 # In Render Dashboard: New -> Blueprint -> Connect this repository
+# Co-located in `virginia` (AWS us-east-1) to match Neon project `dry-tree-96162957` (`aws-us-east-1`).
+# For always-on zero-cold-start pilot/prod SLAs, switch `velyrion` (and optionally `velyrion-api-uat`) to `plan: starter` ($7/mo).
 
 services:
   - type: web
     name: velyrion-api-dev
     runtime: python
+    region: virginia
+    plan: free
     branch: dev
     rootDir: backend
     buildCommand: pip install -r requirements.txt
@@ -27,6 +31,8 @@ services:
   - type: web
     name: velyrion-api-uat
     runtime: python
+    region: virginia
+    plan: starter
     branch: uat
     rootDir: backend
     buildCommand: pip install -r requirements.txt
@@ -59,6 +65,8 @@ services:
   - type: web
     name: velyrion
     runtime: python
+    region: virginia
+    plan: starter
     branch: main
     rootDir: backend
     buildCommand: pip install -r requirements.txt
