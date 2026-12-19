@@ -270,7 +270,11 @@ export default function ThreatIntelPage() {
           <div className="an-chart-title">Detected Patterns ({patterns.length})</div>
           <div className="ti-pattern-list">
             {patterns.length === 0 ? (
-              <div className="an-empty">No active threat patterns detected — all agents compliant.</div>
+              <div className="an-empty">
+                {!hasTelemetry
+                  ? "Insufficient evidence — no agents or telemetry events observed yet."
+                  : "No active threat patterns detected in the currently monitored telemetry."}
+              </div>
             ) : (
               patterns.map(p => {
                 const sc = SEVERITY_CONFIG[p.severity] || SEVERITY_CONFIG.MEDIUM;

@@ -222,11 +222,21 @@ v = Velyrion(
 )
 
 # Uses the exact same org policies & audit hash chain as your AWS agents
-try:
-    v.pre_check(agent_id="azure-support-agent", tool="issue_refund", task="Issue $190 refund")
-except ApprovalRequiredException as pause:
-    status = v.get_approval_status(pause.approval_id)
-    # Resume Durable Function once status["approved"] is True`,
+def handle_refund(invoice_id: str, amount_usd: float, execute_refund):
+    idempotency_key = f"azure-refund-{invoice_id}"
+    try:
+        v.pre_check(
+            agent_id="azure-support-agent",
+            tool="issue_refund",
+            task=f"Issue \${amount_usd:.2f} refund on {invoice_id} [req:{idempotency_key}]",
+        )
+    except ApprovalRequiredException as pause:
+        # Pause & wait for operator decision in /approvals (or Durable external event)
+        decision = v.wait_for_approval(pause.approval_id, poll_interval=2.0, timeout=300.0)
+        if not decision.get("approved"):
+            raise RuntimeError(f"Refund rejected/expired: {decision}")
+    # Execute exactly once using your ERP/Stripe idempotency_key
+    return execute_refund(invoice_id=invoice_id, idempotency_key=idempotency_key)`,
   },
   {
     name: "GCP Vertex AI / Cloud Run",

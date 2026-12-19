@@ -31,6 +31,10 @@ interface GovernanceScoreRecord {
   overall_score: number;
   grade: string;
   certified: boolean;
+  certification_status?: "CERTIFIED" | "SUSPENDED" | "UNCERTIFIED";
+  suspended?: boolean;
+  agent_status?: string;
+  open_critical_incidents?: number;
   dimensions: ScoreDimension[];
   computed_at: string;
 }
@@ -141,13 +145,20 @@ export default function GovernanceScorePage() {
   }
 
   const hasFleetEvidence = scores.length > 0 || agents.length > 0;
+  const isScoreSuspended = (s: GovernanceScoreRecord) => {
+    const ag = agents.find(a => a.agent_id === s.agent_id);
+    const agStatus = s.agent_status || ag?.status || "ACTIVE";
+    return Boolean(s.suspended) || agStatus !== "ACTIVE" || (s.open_critical_incidents ?? 0) > 0;
+  };
+  const suspendedScores = scores.filter(isScoreSuspended);
+  const certifiedCount = scores.filter(s => s.certified && !isScoreSuspended(s)).length;
   const fleetAvg = scores.length > 0
     ? Math.round(scores.reduce((s, sc) => s + sc.overall_score, 0) / scores.length)
     : 0;
-  const certifiedCount = scores.filter(s => s.certified).length;
-  const fleetColor = !hasFleetEvidence ? "#06b6d4" : fleetAvg >= 80 ? "#10b981" : fleetAvg >= 60 ? "#f59e0b" : "#ef4444";
+  const fleetColor = !hasFleetEvidence ? "#06b6d4" : suspendedScores.length > 0 ? "#f59e0b" : fleetAvg >= 80 ? "#10b981" : fleetAvg >= 60 ? "#f59e0b" : "#ef4444";
   const selected = scores.find(s => s.agent_id === selectedAgentId);
   const selectedAgent = agents.find(a => a.agent_id === selectedAgentId);
+  const selectedSuspended = selected ? isScoreSuspended(selected) : false;
 
   return (
     <div className="gs-page">
@@ -199,13 +210,13 @@ export default function GovernanceScorePage() {
                 border: `1px solid ${fleetColor}30`,
               }}
             >
-              {!hasFleetEvidence ? "No Evidence Yet" : fleetAvg >= 80 ? "Certified Fleet" : fleetAvg >= 60 ? "Monitored Fleet" : "At-Risk Fleet"}
+              {!hasFleetEvidence ? "Insufficient Evidence" : suspendedScores.length > 0 ? `${suspendedScores.length} Suspended` : fleetAvg >= 80 ? "Certified Fleet" : fleetAvg >= 60 ? "Monitored Fleet" : "At-Risk Fleet"}
             </span>
           </div>
 
           <div style={{ display: "flex", alignItems: "baseline", gap: 8 }}>
             <span style={{ fontSize: 44, fontWeight: 900, color: "var(--text-primary)", letterSpacing: "-0.03em", lineHeight: 1 }}>
-              {fleetAvg}
+              {scores.length > 0 ? fleetAvg : "—"}
             </span>
             <span style={{ fontSize: 16, fontWeight: 600, color: "var(--text-muted)" }}>/ 100</span>
           </div>
@@ -242,7 +253,7 @@ export default function GovernanceScorePage() {
               <span style={{ fontSize: 12, fontWeight: 500, color: "var(--text-muted)" }}>/ {scores.length} agents</span>
             </div>
             <div style={{ fontSize: 11, color: "var(--text-secondary)", marginTop: 4 }}>
-              Score &ge; 80 points
+              Score &ge; 80, ACTIVE, 0 open critical
             </div>
           </div>
 
@@ -251,10 +262,12 @@ export default function GovernanceScorePage() {
               Certification Rate
             </div>
             <div style={{ fontSize: 24, fontWeight: 800, color: "var(--accent-cyan)", display: "flex", alignItems: "baseline", gap: 6 }}>
-              {scores.length > 0 ? `${Math.round((certifiedCount / scores.length) * 100)}%` : "0%"}
+              {scores.length > 0 ? `${Math.round((certifiedCount / scores.length) * 100)}%` : "—"}
             </div>
-            <div style={{ fontSize: 11, color: "var(--text-secondary)", marginTop: 4 }}>
-              Zero-Trust Qualified
+            <div style={{ fontSize: 11, color: suspendedScores.length > 0 ? "var(--accent-red)" : "var(--text-secondary)", marginTop: 4 }}>
+              {suspendedScores.length > 0
+                ? `${suspendedScores.length} suspended (review required)`
+                : "Zero-Trust Qualified"}
             </div>
           </div>
 
@@ -293,7 +306,8 @@ export default function GovernanceScorePage() {
             <div className="gs-agent-list">
               {scores.map(s => {
                 const ag = agents.find(a => a.agent_id === s.agent_id);
-                const gColor = GRADE_COLORS[s.grade] || "#3b82f6";
+                const suspended = isScoreSuspended(s);
+                const gColor = suspended ? "#ef4444" : (GRADE_COLORS[s.grade] || "#3b82f6");
                 return (
                   <button
                     key={s.agent_id}
@@ -301,7 +315,14 @@ export default function GovernanceScorePage() {
                     onClick={() => setSelectedAgentId(s.agent_id)}
                   >
                     <div className="gs-agent-info">
-                      <span className="gs-agent-name">{ag?.agent_name || s.agent_id}</span>
+                      <span className="gs-agent-name">
+                        {ag?.agent_name || s.agent_id}
+                        {suspended && (
+                          <span style={{ marginLeft: 6, fontSize: 9, fontWeight: 800, padding: "1px 5px", borderRadius: 3, background: "rgba(239,68,68,0.16)", color: "#ef4444", verticalAlign: "middle" }}>
+                            SUSPENDED
+                          </span>
+                        )}
+                      </span>
                       <span className="gs-agent-dept">{ag?.department || "Autonomous Agent"}</span>
                     </div>
                     <div style={{ textAlign: "right", display: "flex", alignItems: "center", gap: 8 }}>
@@ -329,7 +350,12 @@ export default function GovernanceScorePage() {
                   </p>
                 </div>
                 <div style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 12 }}>
-                  {selected.certified ? (
+                  {selectedSuspended ? (
+                    <span style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12, fontWeight: 700, color: "#ef4444", background: "rgba(239,68,68,0.12)", padding: "4px 10px", borderRadius: 6, border: "1px solid rgba(239,68,68,0.3)" }}>
+                      <AlertTriangle style={{ width: 14, height: 14 }} />
+                      Certification Suspended ({selected.agent_status || selectedAgent?.status || "LOCKED"})
+                    </span>
+                  ) : selected.certified ? (
                     <span style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12, fontWeight: 700, color: "var(--accent-green)", background: "rgba(16,185,129,0.1)", padding: "4px 10px", borderRadius: 6, border: "1px solid rgba(16,185,129,0.2)" }}>
                       <Award style={{ width: 14, height: 14 }} />
                       Velyrion Certified
@@ -344,11 +370,24 @@ export default function GovernanceScorePage() {
                       {selected.overall_score}
                     </div>
                     <div style={{ fontSize: 11, fontWeight: 700, color: "var(--text-muted)" }}>
-                      Grade {selected.grade}
+                      Historical Grade {selected.grade}
                     </div>
                   </div>
                 </div>
               </div>
+
+              {selectedSuspended && (
+                <div style={{ marginTop: 12, marginBottom: 12, padding: "12px 16px", borderRadius: 8, background: "rgba(239,68,68,0.09)", border: "1px solid rgba(239,68,68,0.3)", fontSize: 12.5, color: "var(--text-primary)", display: "flex", alignItems: "center", gap: 10 }}>
+                  <AlertTriangle style={{ width: 16, height: 16, color: "#ef4444", flexShrink: 0 }} />
+                  <span>
+                    <strong>Not cleared to operate.</strong> Historical score ({selected.overall_score}/100) reflects past telemetry only. Status is{" "}
+                    <strong>{selected.agent_status || selectedAgent?.status || "LOCKED"}</strong>
+                    {(selected.open_critical_incidents ?? 0) > 0
+                      ? ` with ${selected.open_critical_incidents} open critical incident(s) pending review.`
+                      : " — resolve incident review in Incidents & War Room before restoring certification."}
+                  </span>
+                </div>
+              )}
 
               {/* Dimensions Breakdown */}
               <div className="an-chart-card">

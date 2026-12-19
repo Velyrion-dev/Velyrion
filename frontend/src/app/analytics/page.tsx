@@ -24,6 +24,14 @@ export default function AnalyticsPage() {
   const [costs, setCosts] = useState<AgentCost[]>([]);
   const [violations, setViolations] = useState<Violation[]>([]);
   const [events, setEvents] = useState<AuditEvent[]>([]);
+  const [streamStatus, setStreamStatus] = useState({
+    stats: false,
+    agents: false,
+    health: false,
+    costs: false,
+    violations: false,
+    events: false,
+  });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -47,12 +55,25 @@ export default function AnalyticsPage() {
     if (v.status === "fulfilled") setViolations(v.value);
     if (e.status === "fulfilled") setEvents(e.value);
 
-    const rejected = results.filter((r) => r.status === "rejected");
-    if (rejected.length === results.length) {
-      const firstErr = rejected[0] as PromiseRejectedResult;
+    const nextOk = {
+      stats: s.status === "fulfilled",
+      agents: a.status === "fulfilled",
+      health: h.status === "fulfilled",
+      costs: c.status === "fulfilled",
+      violations: v.status === "fulfilled",
+      events: e.status === "fulfilled",
+    };
+    setStreamStatus(nextOk);
+
+    const failedNames = Object.entries(nextOk)
+      .filter(([, ok]) => !ok)
+      .map(([name]) => name);
+
+    if (failedNames.length === results.length) {
+      const firstErr = results[0] as PromiseRejectedResult;
       setError(firstErr.reason instanceof Error ? firstErr.reason.message : "Unable to load analytics telemetry");
-    } else if (rejected.length > 0) {
-      setError("Some telemetry streams timed out; showing available metrics.");
+    } else if (failedNames.length > 0) {
+      setError(`Unavailable telemetry streams: ${failedNames.join(", ")}. Failed measurements are marked Unavailable instead of zero.`);
     }
     setLoading(false);
   };
@@ -151,42 +172,46 @@ export default function AnalyticsPage() {
         <div className="an-kpi blue">
           <div className="an-kpi-icon"></div>
           <div className="an-kpi-data">
-            <div className="an-kpi-value">{fmtCompact(totalActions)}</div>
-            <div className="an-kpi-label">Total Actions</div>
+            <div className="an-kpi-value">{streamStatus.agents ? fmtCompact(totalActions) : "Unavailable"}</div>
+            <div className="an-kpi-label">Total Actions (Lifetime)</div>
           </div>
         </div>
         <div className="an-kpi green">
           <div className="an-kpi-icon">🪙</div>
           <div className="an-kpi-data">
-            <div className="an-kpi-value">{fmtCompact(totalTokens)}</div>
-            <div className="an-kpi-label">Tokens Used</div>
+            <div className="an-kpi-value">{streamStatus.agents ? fmtCompact(totalTokens) : "Unavailable"}</div>
+            <div className="an-kpi-label">Tokens Used (Lifetime)</div>
           </div>
         </div>
         <div className="an-kpi purple">
           <div className="an-kpi-icon"></div>
           <div className="an-kpi-data">
-            <div className="an-kpi-value">${totalCost.toFixed(2)}</div>
-            <div className="an-kpi-label">Total Cost</div>
+            <div className="an-kpi-value">{streamStatus.agents ? `$${totalCost.toFixed(2)}` : "Unavailable"}</div>
+            <div className="an-kpi-label">Total Cost (Lifetime)</div>
           </div>
         </div>
         <div className="an-kpi cyan">
           <div className="an-kpi-icon"></div>
           <div className="an-kpi-data">
-            <div className="an-kpi-value">{stats?.total_violations || 0}</div>
-            <div className="an-kpi-label">Violations</div>
+            <div className="an-kpi-value">{streamStatus.stats && stats ? stats.total_violations : "Unavailable"}</div>
+            <div className="an-kpi-label">Violations (Recorded)</div>
           </div>
         </div>
         <div className="an-kpi yellow">
           <div className="an-kpi-icon">️</div>
           <div className="an-kpi-data">
-            <div className="an-kpi-value">{avgHealthScore}%</div>
-            <div className="an-kpi-label">Avg Health</div>
+            <div className="an-kpi-value">
+              {!streamStatus.health ? "Unavailable" : health.length === 0 ? "—" : `${avgHealthScore}%`}
+            </div>
+            <div className="an-kpi-label">{health.length === 0 && streamStatus.health ? "Avg Health (Insufficient)" : "Avg Health"}</div>
           </div>
         </div>
         <div className="an-kpi red">
           <div className="an-kpi-icon"></div>
           <div className="an-kpi-data">
-            <div className="an-kpi-value">{stats?.active_agents || 0}/{stats?.total_agents || 0}</div>
+            <div className="an-kpi-value">
+              {streamStatus.stats && stats ? `${stats.active_agents}/${stats.total_agents}` : "Unavailable"}
+            </div>
             <div className="an-kpi-label">Active Agents</div>
           </div>
         </div>

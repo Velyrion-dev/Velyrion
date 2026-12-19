@@ -22,6 +22,9 @@ interface TrustRegistryItem {
   trust_score: number;
   tier: string;
   verified: boolean;
+  suspended?: boolean;
+  agent_status?: string;
+  open_critical_incidents?: number;
   tags: string[];
   integrations: number;
   last_audit: string;
@@ -32,6 +35,7 @@ const TIER_CONFIG: Record<string, { color: string; bg: string; label: string }> 
   gold: { color: "#f59e0b", bg: "rgba(245,158,11,0.1)", label: "Gold" },
   silver: { color: "#94a3b8", bg: "rgba(148,163,184,0.1)", label: "Silver" },
   bronze: { color: "#d97706", bg: "rgba(217,119,6,0.1)", label: "Bronze" },
+  suspended: { color: "#ef4444", bg: "rgba(239,68,68,0.14)", label: "Suspended" },
   unverified: { color: "#64748b", bg: "rgba(100,116,139,0.1)", label: "Unverified" },
 };
 
@@ -93,11 +97,16 @@ export default function TrustRegistryPage() {
   // Merge registry entry with agent metadata
   const mergedEntries = registryEntries.map(e => {
     const ag = agents.find(a => a.agent_id === e.agent_id);
+    const agStatus = e.agent_status || ag?.status || "ACTIVE";
+    const isSuspended = Boolean(e.suspended) || agStatus !== "ACTIVE" || (e.open_critical_incidents ?? 0) > 0;
     return {
       ...e,
+      tier: isSuspended ? "suspended" : e.tier,
+      verified: Boolean(e.verified) && !isSuspended,
+      suspended: isSuspended,
       agentName: ag?.agent_name || e.agent_id,
       department: ag?.department || "Autonomous Agent",
-      status: ag?.status || "ACTIVE",
+      status: agStatus,
       totalActions: ag?.total_actions || 0,
       totalViolations: ag?.total_violations || 0,
       allowedTools: ag?.allowed_tools || [],
@@ -193,7 +202,7 @@ export default function TrustRegistryPage() {
           />
         </div>
         <div className="set-radio-group">
-          {["all", "platinum", "gold", "silver", "bronze"].map(t => (
+          {["all", "platinum", "gold", "silver", "bronze", "suspended"].map(t => (
             <button
               key={t}
               className={`set-radio ${filterTier === t ? "active" : ""}`}
@@ -225,11 +234,15 @@ export default function TrustRegistryPage() {
                     <span className="tr-card-tier" style={{ background: tc.bg, color: tc.color }}>
                       {tc.label}
                     </span>
-                    {e.verified && (
+                    {e.suspended ? (
+                      <span className="gs-cert-badge" title="Suspended — not cleared to operate">
+                        <ShieldAlert style={{ width: 13, height: 13, color: "#ef4444" }} />
+                      </span>
+                    ) : e.verified ? (
                       <span className="gs-cert-badge" title="Cryptographically Verified">
                         <CheckCircle2 style={{ width: 12, height: 12, color: "var(--accent-green)" }} />
                       </span>
-                    )}
+                    ) : null}
                   </div>
                   <div className="tr-card-name">{e.agentName}</div>
                   <div className="tr-card-dept">{e.department}</div>
@@ -264,6 +277,14 @@ export default function TrustRegistryPage() {
                 </div>
               </div>
             </div>
+            {selectedEntry.suspended && (
+              <div style={{ margin: "12px 0", padding: "10px 12px", borderRadius: 8, background: "rgba(239,68,68,0.1)", border: "1px solid rgba(239,68,68,0.3)", fontSize: 12, color: "var(--text-primary)", display: "flex", alignItems: "center", gap: 8 }}>
+                <ShieldAlert style={{ width: 15, height: 15, color: "#ef4444", flexShrink: 0 }} />
+                <span>
+                  <strong>Suspended — Not Cleared to Operate.</strong> Status is <strong>{selectedEntry.status}</strong>. Trust score ({selectedEntry.trust_score}/100) reflects historical data only.
+                </span>
+              </div>
+            )}
             <div className="fr-state-grid" style={{ gridTemplateColumns: "repeat(2, 1fr)" }}>
               <div className="fr-state-item">
                 <span className="fr-state-label">Trust Rating</span>

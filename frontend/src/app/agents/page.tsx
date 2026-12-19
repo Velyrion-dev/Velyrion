@@ -107,7 +107,7 @@ export default function AgentsPage() {
           <input
             className="search-input"
             style={{ paddingLeft: 34 }}
-            placeholder="Search agents by moniker, handle, or owner..."
+            placeholder="Search agents or owner..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
