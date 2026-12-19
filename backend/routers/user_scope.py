@@ -67,15 +67,21 @@ async def get_org_agent_ids(user: User, db: AsyncSession) -> list[str]:
     - OPERATOR / VIEWER: see only agents in their assigned groups
     - No org: fallback to user's own agents (backward compat)
     """
-    org_id = await get_user_org_id(user, db)
-    if not org_id:
+    # Single membership lookup (previously queried org_memberships twice per request)
+    membership = await get_user_membership(user, db)
+    if not membership:
         # Fallback: return user's own agents (backward compat)
         result = await db.execute(
             select(Agent.agent_id).where(Agent.owner_id == user.user_id)
         )
         return [row[0] for row in result.all()]
 
-    org_role = await get_user_org_role(user, db)
+    org_id = membership.org_id
+    role_val = membership.role.value if hasattr(membership.role, "value") else str(membership.role)
+    try:
+        org_role = OrgRole(role_val)
+    except ValueError:
+        org_role = None
 
     # SUPER_ADMIN and ADMIN see ALL org agents
     if org_role in (OrgRole.SUPER_ADMIN, OrgRole.ADMIN):
