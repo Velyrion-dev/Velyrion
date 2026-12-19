@@ -11,7 +11,10 @@ from database import get_db
 
 
 async def get_user_membership(user: User, db: AsyncSession) -> OrgMembership | None:
-    """Get the user's active organization membership (supports multi-org via active_org_id)."""
+    """Get the user's active organization membership (reuses single-request prefetch if present)."""
+    if getattr(user, "_prefetched_membership_loaded", False):
+        return getattr(user, "_prefetched_membership", None)
+
     # If user has an active org set, use that
     if user.active_org_id:
         result = await db.execute(
@@ -22,13 +25,29 @@ async def get_user_membership(user: User, db: AsyncSession) -> OrgMembership | N
         )
         membership = result.scalars().first()
         if membership:
+            setattr(user, "_prefetched_membership", membership)
+            setattr(user, "_prefetched_membership_loaded", True)
             return membership
 
     # Fallback: return first membership
     result = await db.execute(
         select(OrgMembership).where(OrgMembership.user_id == user.user_id)
     )
-    return result.scalars().first()
+    membership = result.scalars().first()
+    setattr(user, "_prefetched_membership", membership)
+    setattr(user, "_prefetched_membership_loaded", True)
+    return membership
+
+
+async def get_admin_org_id_if_full_access(user: User, db: AsyncSession) -> str | None:
+    """Return org_id if user is SUPER_ADMIN/ADMIN (sees every agent in org without listing IDs first)."""
+    membership = await get_user_membership(user, db)
+    if not membership:
+        return None
+    role_val = membership.role.value if hasattr(membership.role, "value") else str(membership.role)
+    if role_val in (OrgRole.SUPER_ADMIN.value, OrgRole.ADMIN.value):
+        return membership.org_id
+    return None
 
 
 async def get_user_org(user: User, db: AsyncSession) -> Organization | None:

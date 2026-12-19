@@ -11,7 +11,7 @@ import bcrypt
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from database import get_db
-from models import User, UserRole
+from models import User, UserRole, OrgMembership
 
 # ── Configuration ────────────────────────────────────────────────────────────
 
@@ -85,13 +85,36 @@ def decode_token(token: str) -> dict:
 security = HTTPBearer(auto_error=False)
 
 
+async def load_user_with_membership(user_id: str, db: AsyncSession) -> Optional[User]:
+    """Load User and their active OrgMembership in a single SQL LEFT JOIN round-trip."""
+    rows = (
+        await db.execute(
+            select(User, OrgMembership)
+            .outerjoin(OrgMembership, OrgMembership.user_id == User.user_id)
+            .where(User.user_id == user_id)
+        )
+    ).all()
+    if not rows:
+        return None
+    user = rows[0][0]
+    memberships = [m for _, m in rows if m is not None]
+    chosen = None
+    if user.active_org_id:
+        chosen = next((m for m in memberships if m.org_id == user.active_org_id), None)
+    if chosen is None and memberships:
+        chosen = memberships[0]
+    setattr(user, "_prefetched_membership", chosen)
+    setattr(user, "_prefetched_membership_loaded", True)
+    return user
+
+
 async def get_current_user(
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(security),
     db: AsyncSession = Depends(get_db),
 ) -> User:
     """
     FastAPI dependency: extract and validate the JWT Bearer token.
-    Returns the User object or raises 401.
+    Returns the User object (with active OrgMembership prefetched) or raises 401.
     """
     if not credentials:
         raise HTTPException(
@@ -116,7 +139,7 @@ async def get_current_user(
             headers={"WWW-Authenticate": "Bearer"},
         )
 
-    user = await db.get(User, user_id)
+    user = await load_user_with_membership(user_id, db)
     if not user:
         raise HTTPException(status_code=401, detail="User not found")
 

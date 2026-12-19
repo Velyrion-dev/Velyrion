@@ -20,7 +20,7 @@ from engines.security_firewall import redact_sensitive_data, scan_prompt_and_too
 from engines.crypto_receipts import sign_decision_receipt
 from ws_manager import ws_manager
 from auth import get_current_user, decode_token
-from routers.user_scope import get_user_agent_ids, get_user_org_id
+from routers.user_scope import get_user_agent_ids, get_user_org_id, get_admin_org_id_if_full_access
 from routers.api_keys import resolve_sdk_org_id
 from routers.policies import ensure_org_default_policies, evaluate_policy_rows
 
@@ -406,15 +406,25 @@ async def list_events(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    agent_ids = await get_user_agent_ids(user, db)
-    if not agent_ids:
-        return []
-    stmt = (
-        select(AuditLog)
-        .where(AuditLog.agent_id.in_(agent_ids))
-        .order_by(AuditLog.timestamp.desc())
-        .limit(limit)
-    )
+    admin_org_id = await get_admin_org_id_if_full_access(user, db)
+    if admin_org_id:
+        stmt = (
+            select(AuditLog)
+            .join(Agent, AuditLog.agent_id == Agent.agent_id)
+            .where(Agent.org_id == admin_org_id)
+            .order_by(AuditLog.timestamp.desc())
+            .limit(limit)
+        )
+    else:
+        agent_ids = await get_user_agent_ids(user, db)
+        if not agent_ids:
+            return []
+        stmt = (
+            select(AuditLog)
+            .where(AuditLog.agent_id.in_(agent_ids))
+            .order_by(AuditLog.timestamp.desc())
+            .limit(limit)
+        )
     if agent_id:
         stmt = stmt.where(AuditLog.agent_id == agent_id)
     if risk_level:
