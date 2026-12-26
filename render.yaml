@@ -1,13 +1,13 @@
 # Render Blueprint — 3 Isolated Environments (dev -> uat -> prod)
 # In Render Dashboard: New -> Blueprint -> Connect this repository
-# Co-located in `virginia` (AWS us-east-1) to match Neon project `dry-tree-96162957` (`aws-us-east-1`).
-# All 3 services stay on Render Free tier ($0/mo); Render supports `region: virginia` on Free tier.
+# Co-located in `singapore` (AWS ap-southeast-1) to match Neon project `old-lab-65922814` (`velyrion-sg`, `aws-ap-southeast-1`).
+# All 3 services stay on Render Free tier ($0/mo); Singapore keeps existing URLs intact and cuts India RTT ~4x vs US East.
 
 services:
   - type: web
     name: velyrion-api-dev
     runtime: python
-    region: virginia
+    region: singapore
     plan: free
     branch: dev
     rootDir: backend
@@ -31,7 +31,7 @@ services:
   - type: web
     name: velyrion-api-uat
     runtime: python
-    region: virginia
+    region: singapore
     plan: free
     branch: uat
     rootDir: backend
@@ -65,7 +65,7 @@ services:
   - type: web
     name: velyrion
     runtime: python
-    region: virginia
+    region: singapore
     plan: free
     branch: main
     rootDir: backend
