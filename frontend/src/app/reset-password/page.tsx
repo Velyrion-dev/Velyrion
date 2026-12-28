@@ -49,10 +49,10 @@ function ResetPasswordForm() {
       <div className="auth-container">
         <div className="auth-card">
           <div className="auth-logo">
-            <div className="auth-logo-text" style={{ fontSize: 22, fontWeight: 900, letterSpacing: "0.15em", color: "var(--text-primary)" }}>
+            <Link href="/" className="auth-logo-text" style={{ textDecoration: "none" }}>
               VELYRION
-            </div>
-            <div className="auth-logo-sub" style={{ fontSize: 11, fontWeight: 600, color: "var(--text-muted)", letterSpacing: "0.06em", textTransform: "uppercase", marginTop: 4 }}>
+            </Link>
+            <div className="auth-logo-sub">
               Enterprise Safety &amp; Control Plane
             </div>
           </div>

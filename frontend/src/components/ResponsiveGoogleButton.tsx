@@ -15,15 +15,15 @@ export default function ResponsiveGoogleButton({
   text,
 }: ResponsiveGoogleButtonProps) {
   const wrapRef = useRef<HTMLDivElement>(null);
-  const [btnWidth, setBtnWidth] = useState<number>(260);
+  const [btnWidth, setBtnWidth] = useState<number>(280);
 
   useEffect(() => {
     const el = wrapRef.current;
     if (!el) return;
 
     const measure = () => {
-      // Google GIS iframe renders ~20px wider than the requested button width
-      const next = Math.min(320, Math.max(200, Math.floor(el.clientWidth) - 20));
+      // Match container width exactly (outer iframe's transparent 10px margin is clipped by overflow:hidden)
+      const next = Math.min(400, Math.max(200, Math.floor(el.clientWidth)));
       setBtnWidth((prev) => (prev === next ? prev : next));
     };
 
@@ -37,13 +37,15 @@ export default function ResponsiveGoogleButton({
   return (
     <div
       ref={wrapRef}
+      className="google-btn-shell"
       style={{
         width: "100%",
-        maxWidth: 340,
-        margin: "0 auto",
+        minHeight: 40,
         display: "flex",
         justifyContent: "center",
+        alignItems: "center",
         overflow: "hidden",
+        borderRadius: 10,
       }}
     >
       <GoogleLogin
