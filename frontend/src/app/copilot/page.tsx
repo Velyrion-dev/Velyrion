@@ -110,7 +110,7 @@ export default function CopilotPage() {
         ...prev,
         {
           role: "copilot",
-          content: `⚠️ Failed to query Copilot engine: ${err instanceof Error ? err.message : "Service unavailable"}`,
+          content: `Failed to query Copilot engine: ${err instanceof Error ? err.message : "Service unavailable"}`,
           timestamp: new Date().toISOString(),
         },
       ]);

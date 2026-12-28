@@ -2,6 +2,7 @@
 import React, { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
 import { useAuth, usePermissions } from "@/lib/auth";
+import { getInitials } from "@/lib/format";
 import { orgApi, OrgMember, apiKeysApi, ApiKeyItem, authProfileApi, workloadApi, WorkloadProviderItem } from "@/lib/api";
 import { useToast } from "@/components/ToastProvider";
 import {
@@ -42,9 +43,18 @@ const DEFAULT_NOTIFICATIONS: NotifSetting[] = [
 export default function SettingsPage() {
   const { user, refreshUser } = useAuth();
   const { role, isViewer, isAdmin } = usePermissions();
+  const displayRole = user?.org?.role || role;
   const { toast } = useToast();
 
   const [activeTab, setActiveTab] = useState<"general" | "api" | "notifications" | "team">("general");
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const t = new URLSearchParams(window.location.search).get("tab");
+    if (t === "api" || t === "notifications" || t === "team" || t === "general") {
+      setActiveTab(t);
+    }
+  }, []);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -305,7 +315,7 @@ export default function SettingsPage() {
                       fontSize: 16,
                     }}
                   >
-                    {user?.name ? user.name.slice(0, 2).toUpperCase() : "U"}
+                    {getInitials(user?.name)}
                   </div>
                   <div>
                     <div style={{ fontWeight: 600, fontSize: 14 }}>{user?.name || "Authenticated Operator"}</div>
@@ -321,21 +331,25 @@ export default function SettingsPage() {
                       padding: "4px 10px",
                       borderRadius: 4,
                       background:
-                        role === "ADMIN"
+                        displayRole === "SUPER_ADMIN"
+                          ? "rgba(245, 158, 11, 0.15)"
+                          : displayRole === "ADMIN"
                           ? "rgba(239, 68, 68, 0.15)"
-                          : role === "OPERATOR"
+                          : displayRole === "OPERATOR"
                           ? "rgba(245, 158, 11, 0.15)"
                           : "rgba(6, 182, 212, 0.15)",
                       color:
-                        role === "ADMIN"
+                        displayRole === "SUPER_ADMIN"
+                          ? "#f59e0b"
+                          : displayRole === "ADMIN"
                           ? "var(--accent-red)"
-                          : role === "OPERATOR"
+                          : displayRole === "OPERATOR"
                           ? "var(--accent-yellow)"
                           : "var(--accent-cyan)",
                       border: "1px solid currentColor",
                     }}
                   >
-                    Role: {role}
+                    Role: {displayRole}
                   </span>
                   {user?.org && (
                     <span
@@ -755,7 +769,7 @@ export default function SettingsPage() {
                 </div>
                 <div>
                   <div style={{ fontSize: 11, color: "var(--text-muted)", textTransform: "uppercase" }}>Your Role</div>
-                  <div style={{ fontSize: 14, fontWeight: 600, marginTop: 2 }}>{role}</div>
+                  <div style={{ fontSize: 14, fontWeight: 600, marginTop: 2 }}>{displayRole}</div>
                 </div>
                 <div style={{ display: "flex", alignItems: "center", justifyContent: "flex-end" }}>
                   <Link href="/org" className="btn btn-ghost btn-sm">View Quota &amp; Members →</Link>
@@ -801,7 +815,7 @@ export default function SettingsPage() {
                     {user?.name || "Current Operator"} ({user?.email})
                   </div>
                   <div style={{ fontSize: 12, color: "var(--text-muted)", marginBottom: 16 }}>
-                    Role: {role} · Organization: {user?.org?.name || "No Organization Assigned"}
+                    Role: {displayRole} · Organization: {user?.org?.name || "No Organization Assigned"}
                   </div>
                   <Link href="/org" className="btn btn-secondary btn-sm">
                     Manage Members in Organization Console →
@@ -812,7 +826,7 @@ export default function SettingsPage() {
                   {members.map((m) => (
                     <div key={m.user_id} className="set-team-card">
                       <div className="set-team-avatar">
-                        {m.name ? m.name.slice(0, 2).toUpperCase() : "U"}
+                        {getInitials(m.name)}
                       </div>
                       <div className="set-team-info">
                         <div className="set-team-name">{m.name}</div>

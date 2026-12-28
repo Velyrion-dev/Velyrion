@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
+import { ArrowDown, Bot, Lock } from "lucide-react";
 
 interface GraphNode {
   id: string;
@@ -166,8 +167,8 @@ export default function GraphPage() {
                       opacity: selectedAgent && !isSelected && !isConnected ? 0.4 : 1,
                     }}
                   >
-                    <div style={{ fontSize: 22, marginBottom: 4 }}>
-                      {node.status === "LOCKED" ? "" : ""}
+                    <div style={{ display: "flex", justifyContent: "center", marginBottom: 6, color: node.status === "LOCKED" ? "var(--accent-red)" : borderColor }}>
+                      {node.status === "LOCKED" ? <Lock size={18} /> : <Bot size={18} />}
                     </div>
                     <div style={{ fontSize: 10, fontWeight: 700, lineHeight: 1.2, marginBottom: 4 }}>
                       {node.label}
@@ -185,8 +186,14 @@ export default function GraphPage() {
               })}
             </div>
 
+            {/* Visual Topology Flow Connector */}
+            <div className="graph-connector-rail" aria-hidden="true">
+              <div style={{ width: 2, height: 18, background: "linear-gradient(180deg, rgba(59,130,246,0.5), rgba(6,182,212,0.5))" }} />
+              <ArrowDown size={14} style={{ color: "var(--accent-cyan)", marginTop: -2 }} />
+            </div>
+
             {/* Tool & Data Source Rows */}
-            <div style={{ marginTop: 20, display: "flex", gap: 20, flexWrap: "wrap", justifyContent: "center" }}>
+            <div style={{ marginTop: 8, display: "flex", gap: 20, flexWrap: "wrap", justifyContent: "center" }}>
               <div style={{ flex: 1, minWidth: 200 }}>
                 <div style={{ fontSize: 10, fontWeight: 700, color: NODE_COLORS.tool, marginBottom: 6, textTransform: "uppercase" }}>Tools</div>
                 <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>

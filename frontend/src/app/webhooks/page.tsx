@@ -159,11 +159,13 @@ export default function WebhooksPage() {
                 {testResult && testResult.id === wh.id && (
                   <div style={{
                     padding: "8px 12px", borderRadius: 6, marginBottom: 10, fontSize: 12,
+                    display: "flex", alignItems: "center", gap: 8,
                     background: testResult.success ? "rgba(34,197,94,0.12)" : "rgba(239,68,68,0.12)",
                     color: testResult.success ? "var(--accent-green)" : "var(--accent-red)",
                     border: `1px solid ${testResult.success ? "rgba(34,197,94,0.3)" : "rgba(239,68,68,0.3)"}`,
                   }}>
-                    {testResult.success ? "" : ""} {testResult.message}
+                    {testResult.success ? <CheckCircle2 size={15} style={{ flexShrink: 0 }} /> : <XCircle size={15} style={{ flexShrink: 0 }} />}
+                    <span>{testResult.message}</span>
                   </div>
                 )}
 

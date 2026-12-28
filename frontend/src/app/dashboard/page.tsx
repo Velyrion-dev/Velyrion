@@ -138,7 +138,7 @@ export default function DashboardPage() {
     return (
       <div>
         <div className="page-header">
-          <h1>Governance Dashboard</h1>
+          <h1>Governance Overview</h1>
           <p>Loading real-time fleet telemetry...</p>
         </div>
         <div className="stats-grid">
@@ -328,8 +328,8 @@ export default function DashboardPage() {
         </div>
       )}
 
-      {/* Core Telemetry Cards */}
-      <div className="stats-grid">
+      {/* Core Telemetry Cards — balanced 3x2 grid */}
+      <div className="dashboard-kpi-grid">
         <div className="stat-card blue">
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
             <span className="stat-label">Total Fleet</span>
@@ -439,7 +439,7 @@ export default function DashboardPage() {
                     </td>
                   </tr>
                 ) : (
-                  health.slice(0, 8).map((h) => (
+                  health.map((h) => (
                     <tr key={h.agent_id}>
                       <td className="cell-primary">{h.agent_name}</td>
                       <td>
@@ -541,19 +541,19 @@ export default function DashboardPage() {
           </Link>
         </div>
 
-        <div style={{ display: "flex", gap: 16, flexWrap: "wrap" }}>
+        <div className="severity-tier-grid">
           {Object.entries(stats.violations_by_severity || {}).map(([level, count]) => (
             <div
               key={level}
               style={{
                 display: "flex",
                 alignItems: "center",
+                justifyContent: "space-between",
                 gap: 12,
-                padding: "12px 18px",
+                padding: "14px 18px",
                 background: "var(--bg-secondary)",
-                borderRadius: 8,
+                borderRadius: 10,
                 border: "1px solid var(--border-subtle)",
-                minWidth: 160,
               }}
             >
               <span className={`badge badge-${level.toLowerCase()}`}>{level}</span>
