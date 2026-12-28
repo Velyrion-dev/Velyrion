@@ -872,3 +872,15 @@ def test_replay_compare_and_suspended_certification_guards():
             assert tr_b["tier"] == "suspended"
 
     _run(scenario())
+
+
+def test_health_and_root_support_head():
+    """Ensure UptimeRobot HEAD /health and HEAD / return 200 OK instead of 405 Method Not Allowed."""
+    async def scenario():
+        async with _client() as client:
+            assert (await client.get("/health")).status_code == 200
+            assert (await client.head("/health")).status_code == 200
+            assert (await client.get("/")).status_code == 200
+            assert (await client.head("/")).status_code == 200
+
+    _run(scenario())
