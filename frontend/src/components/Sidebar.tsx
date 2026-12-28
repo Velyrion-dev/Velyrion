@@ -40,6 +40,7 @@ import {
   Grid,
   Lock,
   FileText,
+  X,
 } from "lucide-react";
 
 interface NavItem {
@@ -120,7 +121,7 @@ const EXTENDED_MODULES: NavItem[] = [
   { href: "/docs", label: "API Documentation", icon: FileText },
 ];
 
-export default function Sidebar({ className = "" }: { className?: string }) {
+export default function Sidebar({ className = "", onClose }: { className?: string; onClose?: () => void }) {
   const pathname = usePathname();
   const { user } = useAuth();
 
@@ -212,6 +213,16 @@ export default function Sidebar({ className = "" }: { className?: string }) {
           </h1>
           <p>Agent Governance Layer</p>
         </div>
+        {onClose && (
+          <button
+            type="button"
+            className="sidebar-close-btn"
+            onClick={onClose}
+            aria-label="Close navigation menu"
+          >
+            <X size={18} />
+          </button>
+        )}
       </div>
 
       {/* Main Nav */}

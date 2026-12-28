@@ -298,7 +298,7 @@ export default function StatusPage() {
           className="btn btn-secondary btn-sm"
           onClick={checkHealth}
           disabled={loading}
-          style={{ display: "flex", alignItems: "center", gap: 6 }}
+          style={{ display: "inline-flex", alignItems: "center", gap: 6, whiteSpace: "nowrap", flexShrink: 0 }}
         >
           <RefreshCw
             style={{

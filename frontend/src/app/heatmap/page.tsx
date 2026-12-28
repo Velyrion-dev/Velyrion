@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import { api, AuditEvent } from "@/lib/api";
+import { Activity, Calendar, Flame, TrendingUp } from "lucide-react";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const DAYS = ["Mon", "", "Wed", "", "Fri", "", "Sun"];
@@ -60,14 +61,16 @@ export default function HeatmapPage() {
     return "#a7f3d0";
   };
 
-  // Month labels
+  // Month labels — skip cramped adjacent columns so labels never collide (e.g. "Dec Jan")
   const monthLabels: { month: string; col: number }[] = [];
   let lastMonth = -1;
+  let lastCol = -4;
   weeks.forEach((week, i) => {
     const m = new Date(week[0].date).getMonth();
-    if (m !== lastMonth) {
+    if (m !== lastMonth && i - lastCol >= 3) {
       monthLabels.push({ month: MONTHS[m], col: i });
       lastMonth = m;
+      lastCol = i;
     }
   });
 
@@ -83,19 +86,19 @@ export default function HeatmapPage() {
       {/* Stats */}
       <div className="an-kpi-row" style={{ gridTemplateColumns: "repeat(4, 1fr)" }}>
         <div className="an-kpi green">
-          <div className="an-kpi-icon"></div>
+          <div className="an-kpi-icon"><Activity size={18} style={{ color: "var(--accent-green)" }} /></div>
           <div className="an-kpi-data"><div className="an-kpi-value">{totalEvents.toLocaleString("en-US")}</div><div className="an-kpi-label">Events Tracked</div></div>
         </div>
         <div className="an-kpi blue">
-          <div className="an-kpi-icon"></div>
+          <div className="an-kpi-icon"><Calendar size={18} style={{ color: "var(--accent-blue)" }} /></div>
           <div className="an-kpi-data"><div className="an-kpi-value">{activeDays}</div><div className="an-kpi-label">Active Days</div></div>
         </div>
         <div className="an-kpi purple">
-          <div className="an-kpi-icon"></div>
+          <div className="an-kpi-icon"><TrendingUp size={18} style={{ color: "var(--accent-purple)" }} /></div>
           <div className="an-kpi-data"><div className="an-kpi-value">{avgPerDay}</div><div className="an-kpi-label">Avg / Day</div></div>
         </div>
         <div className="an-kpi yellow">
-          <div className="an-kpi-icon"></div>
+          <div className="an-kpi-icon"><Flame size={18} style={{ color: "var(--accent-yellow)" }} /></div>
           <div className="an-kpi-data"><div className="an-kpi-value">{bestDay ? bestDay[1] : 0}</div><div className="an-kpi-label">Best Day</div></div>
         </div>
       </div>
