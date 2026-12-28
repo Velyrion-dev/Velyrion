@@ -26,6 +26,19 @@ export async function POST(req: NextRequest) {
       const data = JSON.parse(text);
       return NextResponse.json(data, { status: res.status });
     } catch {
+      if (res.status === 429) {
+        const renderRouting = res.headers.get("x-render-routing") || "";
+        const hint = renderRouting.includes("hibernate")
+          ? "Backend is waking from sleep and temporarily rate-limited by host (HTTP 429). Please wait ~60 seconds and try again."
+          : "Too many sign-in attempts right now (HTTP 429). Please wait a minute and try again.";
+        return NextResponse.json({ detail: hint }, { status: 429 });
+      }
+      if (res.status === 502 || res.status === 503 || res.status === 504) {
+        return NextResponse.json(
+          { detail: `Authentication backend is waking up (HTTP ${res.status}). Please retry in 30 seconds.` },
+          { status: 503 }
+        );
+      }
       return NextResponse.json(
         { detail: `Backend returned non-JSON (${res.status})` },
         { status: 502 }
