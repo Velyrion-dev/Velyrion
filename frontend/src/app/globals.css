@@ -435,6 +435,7 @@ body {
 .btn-primary {
   background: var(--gradient-blue-purple);
   color: white;
+  border: 1px solid transparent;
 }
 .btn-primary:hover { opacity: 0.9; transform: translateY(-1px); }
 
@@ -879,15 +880,15 @@ button:disabled {
   position: fixed;
   top: 0; left: 0; right: 0;
   z-index: 100;
-  background: rgba(9, 10, 15, 0.78);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
+  background: rgba(9, 10, 15, 0.92);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
   border-bottom: 1px solid rgba(255, 255, 255, 0.06);
-  transition: background 0.25s ease, border-color 0.25s ease;
+  transition: background 0.2s ease, border-color 0.2s ease;
 }
 
 .landing-nav.scrolled {
-  background: rgba(9, 10, 15, 0.94);
+  background: rgba(9, 10, 15, 0.985);
   border-bottom-color: var(--border-subtle);
 }
 
@@ -1321,7 +1322,7 @@ button:disabled {
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
+  justify-content: flex-start;
   transition: border-color 0.2s ease, box-shadow 0.2s ease;
 }
 
@@ -3461,8 +3462,17 @@ button:disabled {
 
   /* Buttons: full width only in primary hero/auth CTAs (never shrink/stretch navbar or inline toolbar buttons) */
   .hero-cta-group .btn-primary,
+  .hero-cta-group .btn-ghost,
   .hero-cta-group .btn-cta,
-  .auth-btn { width: 100%; }
+  .auth-btn { width: 100%; justify-content: center; text-align: center; }
+  .hero-stats-row {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 20px 12px;
+    width: 100%;
+  }
+  .hero-stat { min-width: 0; }
+  .hero-stat-value { font-size: 26px; }
 
   /* Landing nav: compact logo + single-line actions with zero overflow */
   .landing-nav { padding: 0; }
@@ -4345,6 +4355,12 @@ pre {
   margin: 0;
   white-space: pre;
   overflow-y: visible;
+}
+
+@media (min-width: 861px) {
+  .sim-code-box {
+    min-height: 216px;
+  }
 }
 
 .sim-verdict-box {
