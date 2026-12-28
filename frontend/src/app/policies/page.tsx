@@ -298,7 +298,7 @@ export default function PoliciesPage() {
             />
             <input
               className="search-input"
-              placeholder="Tool name (e.g. admin_console)"
+              placeholder="Tool (e.g. sql_executor)"
               value={evalTool}
               disabled={!canTest}
               onChange={e => setEvalTool(e.target.value)}

@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import { api, Agent, AuditEvent } from "@/lib/api";
+import { Coins } from "lucide-react";
 
 interface ReplayData {
   session: {
@@ -234,7 +235,9 @@ export default function ReplayPage() {
                         </div>
                         <div style={{ marginTop: 12, display: "flex", gap: 24, fontSize: 12, color: "var(--text-muted)" }}>
                           <span>Event ID: {event.event_id}</span>
-                          <span>🪙 Tokens: {event.token_cost.toLocaleString()}</span>
+                          <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                            <Coins size={12} /> Tokens: {event.token_cost.toLocaleString()}
+                          </span>
                           <span>Cost: ${event.compute_cost_usd.toFixed(4)}</span>
                           <span>HITL: {event.human_in_loop ? "Yes" : "No"}</span>
                         </div>

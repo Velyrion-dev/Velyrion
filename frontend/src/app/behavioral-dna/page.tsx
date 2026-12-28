@@ -238,7 +238,7 @@ export default function BehavioralDNAPage() {
               <div className="dna-header-card">
                 <div className="dna-fingerprint-display">
                   <div className="dna-fp-label">BEHAVIORAL FINGERPRINT</div>
-                  <div className="dna-fp-code">{selected.fingerprint}</div>
+                  <div className="dna-fp-code">{selected.fingerprint.replace(/-{2,}/g, "-")}</div>
                 </div>
                 <div className="dna-header-info">
                   <h2 style={{ margin: 0, fontSize: 20, fontWeight: 800 }}>

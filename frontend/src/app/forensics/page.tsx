@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import { api, Agent, AuditEvent, Violation } from "@/lib/api";
+import { Coins } from "lucide-react";
 
 const fmt = (n: number) => n.toLocaleString("en-US");
 
@@ -205,7 +206,7 @@ export default function ForensicsPage() {
 
               {/* Visual Timeline */}
               <div className="fr-timeline-section">
-                <div className="an-chart-title">Event Timeline ({timeline.length} events)</div>
+                <div className="an-chart-title">Event Timeline ({timeline.length} {timeline.length === 1 ? "event" : "events"})</div>
                 {timeline.length === 0 ? (
                   <div className="an-empty">No related events found in the 10-minute window</div>
                 ) : (
@@ -224,7 +225,11 @@ export default function ForensicsPage() {
                           <div className="fr-tl-meta">
                             <span className="mc-feed-risk" style={{ fontSize: 9 }}>{event.risk_level}</span>
                             <span style={{ fontSize: 10, color: "var(--text-muted)" }}>{event.tool_used}</span>
-                            {event.token_cost > 0 && <span style={{ fontSize: 10, color: "var(--text-muted)" }}>🪙 {event.token_cost}</span>}
+                            {event.token_cost > 0 && (
+                              <span style={{ fontSize: 10, color: "var(--text-muted)", display: "inline-flex", alignItems: "center", gap: 3 }}>
+                                <Coins size={10} /> {event.token_cost}
+                              </span>
+                            )}
                           </div>
                           {event.isRoot && <div className="fr-tl-root-badge">ROOT CAUSE</div>}
                         </div>

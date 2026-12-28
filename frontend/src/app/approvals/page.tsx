@@ -1,8 +1,9 @@
 "use client";
 import { useEffect, useState, useCallback } from "react";
-import { api, ApprovalRequest } from "@/lib/api";
+import { api, ApprovalRequest, Agent } from "@/lib/api";
 import { useToast } from "@/components/ToastProvider";
 import { usePermissions } from "@/lib/auth";
+import { CheckCircle2 } from "lucide-react";
 
 function formatTime(ts: string) {
   return new Date(ts).toLocaleString("en-US", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
@@ -10,11 +11,23 @@ function formatTime(ts: string) {
 
 export default function ApprovalsPage() {
   const [approvals, setApprovals] = useState<ApprovalRequest[]>([]);
+  const [agentNames, setAgentNames] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
   const [processing, setProcessing] = useState<string | null>(null);
   const { toast } = useToast();
 
-  const reload = useCallback(() => api.getApprovals().then(setApprovals), []);
+  const reload = useCallback(async () => {
+    const [list, agents] = await Promise.all([
+      api.getApprovals(),
+      api.getAgents().catch(() => [] as Agent[]),
+    ]);
+    setApprovals(list);
+    if (agents.length > 0) {
+      const map: Record<string, string> = {};
+      agents.forEach(a => { map[a.agent_id] = a.agent_name; });
+      setAgentNames(map);
+    }
+  }, []);
 
   useEffect(() => {
     reload().finally(() => setLoading(false));
@@ -67,11 +80,11 @@ export default function ApprovalsPage() {
           <h3 className="section-title" style={{ marginTop: 8 }}>Pending Approvals</h3>
           {pending.map(a => (
             <div key={a.request_id} className="card" style={{ marginBottom: 12, borderLeft: "3px solid var(--accent-yellow)" }}>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
-                <div style={{ flex: 1 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: 12 }}>
+                <div style={{ flex: "1 1 240px", minWidth: 0 }}>
                   <div className="cell-primary" style={{ marginBottom: 4 }}>{a.task_description}</div>
                   <div style={{ fontSize: 12, color: "var(--text-muted)", marginBottom: 6 }}>
-                    Agent: <code style={{ color: "var(--accent-cyan)" }}>{a.agent_id}</code> · {formatTime(a.timestamp)}
+                    Agent: <code style={{ color: "var(--accent-cyan)" }} title={a.agent_id}>{agentNames[a.agent_id] || a.agent_id}</code> · {formatTime(a.timestamp)}
                   </div>
                   <div style={{ fontSize: 12, color: "var(--accent-yellow)" }}>Reason: {a.reason}</div>
                 </div>
@@ -99,7 +112,7 @@ export default function ApprovalsPage() {
 
       {pending.length === 0 && !loading && (
         <div className="card" style={{ textAlign: "center", padding: 48 }}>
-          <div style={{ fontSize: 48, marginBottom: 16 }}></div>
+          <CheckCircle2 size={44} style={{ color: "var(--accent-green)", margin: "0 auto 14px" }} />
           <h3 style={{ color: "var(--accent-green)", marginBottom: 8 }}>All Clear</h3>
           <p style={{ color: "var(--text-muted)" }}>No pending approvals. All agent actions reviewed.</p>
         </div>
@@ -115,7 +128,7 @@ export default function ApprovalsPage() {
                 {resolved.map(a => (
                   <tr key={a.request_id}>
                     <td className="timestamp">{formatTime(a.timestamp)}</td>
-                    <td><code style={{ fontSize: 11, color: "var(--accent-cyan)" }}>{a.agent_id}</code></td>
+                    <td><code style={{ fontSize: 11, color: "var(--accent-cyan)" }} title={a.agent_id}>{agentNames[a.agent_id] || a.agent_id}</code></td>
                     <td className="cell-primary" style={{ fontSize: 12 }}>{a.task_description}</td>
                     <td style={{ fontSize: 12 }}>{a.reason}</td>
                     <td><span className={`badge badge-${a.status.toLowerCase()}`}>{a.status}</span></td>

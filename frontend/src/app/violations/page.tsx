@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useState, useCallback } from "react";
-import { api, Violation } from "@/lib/api";
+import { api, Violation, Agent } from "@/lib/api";
 
 function formatTime(ts: string) {
   return new Date(ts).toLocaleString("en-US", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
@@ -8,14 +8,28 @@ function formatTime(ts: string) {
 
 export default function ViolationsPage() {
   const [violations, setViolations] = useState<Violation[]>([]);
+  const [agentNames, setAgentNames] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
   const [severityFilter, setSeverityFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
   const [autoRefresh, setAutoRefresh] = useState(true);
 
-  const reload = useCallback(() => {
-    api.getViolations().then(setViolations).finally(() => setLoading(false));
+  const reload = useCallback(async () => {
+    try {
+      const [list, agents] = await Promise.all([
+        api.getViolations(),
+        api.getAgents().catch(() => [] as Agent[]),
+      ]);
+      setViolations(list);
+      if (agents.length > 0) {
+        const map: Record<string, string> = {};
+        agents.forEach(a => { map[a.agent_id] = a.agent_name; });
+        setAgentNames(map);
+      }
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
   useEffect(() => {
@@ -90,7 +104,7 @@ export default function ViolationsPage() {
       <div className="data-table-wrapper">
         <table className="data-table">
           <thead>
-            <tr><th>Timestamp</th><th>Agent ID</th><th>Type</th><th>Description</th><th>Severity</th><th>Action</th><th>Status</th></tr>
+            <tr><th>Timestamp</th><th>Agent</th><th>Type</th><th>Description</th><th>Severity</th><th>Action</th><th>Status</th></tr>
           </thead>
           <tbody>
             {loading ? (
@@ -102,7 +116,7 @@ export default function ViolationsPage() {
             ) : filtered.map(v => (
               <tr key={v.violation_id}>
                 <td className="timestamp">{formatTime(v.timestamp)}</td>
-                <td><code style={{ fontSize: 11, color: "var(--accent-cyan)" }}>{v.agent_id}</code></td>
+                <td><code style={{ fontSize: 11, color: "var(--accent-cyan)", whiteSpace: "nowrap" }} title={v.agent_id}>{agentNames[v.agent_id] || v.agent_id}</code></td>
                 <td className="cell-primary" style={{ fontSize: 12 }}>{v.violation_type.replace(/_/g, " ")}</td>
                 <td style={{ maxWidth: 300, fontSize: 12 }}>{v.description}</td>
                 <td><span className={`badge badge-${v.severity.toLowerCase()}`}>{v.severity}</span></td>

@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useState, useCallback } from "react";
-import { api, Incident } from "@/lib/api";
+import { api, Incident, Agent } from "@/lib/api";
 import { useToast } from "@/components/ToastProvider";
 import { usePermissions } from "@/lib/auth";
 import { ShieldCheck } from "lucide-react";
@@ -11,13 +11,27 @@ function formatTime(ts: string) {
 
 export default function IncidentsPage() {
   const [incidents, setIncidents] = useState<Incident[]>([]);
+  const [agentNames, setAgentNames] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
   const [resolving, setResolving] = useState<string | null>(null);
   const { toast } = useToast();
   const { isAdmin, isOperator } = usePermissions();
 
-  const reload = useCallback(() => {
-    api.getIncidents().then(setIncidents).finally(() => setLoading(false));
+  const reload = useCallback(async () => {
+    try {
+      const [list, agents] = await Promise.all([
+        api.getIncidents(),
+        api.getAgents().catch(() => [] as Agent[]),
+      ]);
+      setIncidents(list);
+      if (agents.length > 0) {
+        const map: Record<string, string> = {};
+        agents.forEach(a => { map[a.agent_id] = a.agent_name; });
+        setAgentNames(map);
+      }
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
   useEffect(() => {
@@ -82,8 +96,8 @@ export default function IncidentsPage() {
 
           <div className="responsive-grid-3" style={{ gap: 16, marginBottom: 16 }}>
             <div>
-              <div style={{ fontSize: 11, color: "var(--text-muted)", textTransform: "uppercase", marginBottom: 4 }}>Agent ID</div>
-              <code style={{ color: "var(--accent-cyan)", fontSize: 13 }}>{inc.agent_id}</code>
+              <div style={{ fontSize: 11, color: "var(--text-muted)", textTransform: "uppercase", marginBottom: 4 }}>Agent</div>
+              <code style={{ color: "var(--accent-cyan)", fontSize: 13 }} title={inc.agent_id}>{agentNames[inc.agent_id] || inc.agent_id}</code>
             </div>
             <div>
               <div style={{ fontSize: 11, color: "var(--text-muted)", textTransform: "uppercase", marginBottom: 4 }}>Violation Type</div>

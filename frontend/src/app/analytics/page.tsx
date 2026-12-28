@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import { api, Agent, AgentHealth, AgentCost, DashboardStats, Violation, AuditEvent } from "@/lib/api";
+import { Activity, Bot, Coins, DollarSign, HeartPulse, ShieldAlert } from "lucide-react";
 
 // ── Types ──
 interface RiskBucket { level: string; count: number; color: string; }
@@ -170,35 +171,35 @@ export default function AnalyticsPage() {
       {/* KPI Row */}
       <div className="an-kpi-row">
         <div className="an-kpi blue">
-          <div className="an-kpi-icon"></div>
+          <div className="an-kpi-icon"><Activity size={18} style={{ color: "var(--accent-blue)" }} /></div>
           <div className="an-kpi-data">
             <div className="an-kpi-value">{streamStatus.agents ? fmtCompact(totalActions) : "Unavailable"}</div>
             <div className="an-kpi-label">Total Actions (Lifetime)</div>
           </div>
         </div>
         <div className="an-kpi green">
-          <div className="an-kpi-icon">🪙</div>
+          <div className="an-kpi-icon"><Coins size={18} style={{ color: "var(--accent-green)" }} /></div>
           <div className="an-kpi-data">
             <div className="an-kpi-value">{streamStatus.agents ? fmtCompact(totalTokens) : "Unavailable"}</div>
             <div className="an-kpi-label">Tokens Used (Lifetime)</div>
           </div>
         </div>
         <div className="an-kpi purple">
-          <div className="an-kpi-icon"></div>
+          <div className="an-kpi-icon"><DollarSign size={18} style={{ color: "var(--accent-purple)" }} /></div>
           <div className="an-kpi-data">
             <div className="an-kpi-value">{streamStatus.agents ? `$${totalCost.toFixed(2)}` : "Unavailable"}</div>
             <div className="an-kpi-label">Total Cost (Lifetime)</div>
           </div>
         </div>
         <div className="an-kpi cyan">
-          <div className="an-kpi-icon"></div>
+          <div className="an-kpi-icon"><ShieldAlert size={18} style={{ color: "var(--accent-cyan)" }} /></div>
           <div className="an-kpi-data">
             <div className="an-kpi-value">{streamStatus.stats && stats ? stats.total_violations : "Unavailable"}</div>
             <div className="an-kpi-label">Violations (Recorded)</div>
           </div>
         </div>
         <div className="an-kpi yellow">
-          <div className="an-kpi-icon">️</div>
+          <div className="an-kpi-icon"><HeartPulse size={18} style={{ color: "var(--accent-yellow)" }} /></div>
           <div className="an-kpi-data">
             <div className="an-kpi-value">
               {!streamStatus.health ? "Unavailable" : health.length === 0 ? "—" : `${avgHealthScore}%`}
@@ -207,7 +208,7 @@ export default function AnalyticsPage() {
           </div>
         </div>
         <div className="an-kpi red">
-          <div className="an-kpi-icon"></div>
+          <div className="an-kpi-icon"><Bot size={18} style={{ color: "var(--accent-red)" }} /></div>
           <div className="an-kpi-data">
             <div className="an-kpi-value">
               {streamStatus.stats && stats ? `${stats.active_agents}/${stats.total_agents}` : "Unavailable"}
@@ -302,7 +303,7 @@ export default function AnalyticsPage() {
       </div>
 
       {/* Department & Budget Row */}
-      <div className="an-bottom-grid">
+      <div className="an-bottom-grid" style={{ alignItems: "start" }}>
         {/* Department Breakdown */}
         <div className="an-chart-card">
           <div className="an-chart-title">Department Breakdown</div>

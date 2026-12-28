@@ -77,7 +77,7 @@ export default function MissionControlPage() {
   const { canKillAgents } = usePermissions();
   // ── State ──
   const [agents, setAgents] = useState<Agent[]>([]);
-  const [, setStats] = useState<DashboardStats | null>(null);
+  const [stats, setStats] = useState<DashboardStats | null>(null);
   const [events, setEvents] = useState<LiveEvent[]>([]);
   const [connected, setConnected] = useState(false);
   const [wsState, setWsState] = useState<"CONNECTING" | "LIVE" | "STANDBY">("CONNECTING");
@@ -391,8 +391,8 @@ export default function MissionControlPage() {
             <span className="mc-header-stat-label">Active Agents</span>
           </div>
           <div className="mc-header-stat">
-            <span className="mc-header-stat-value">{events.length}</span>
-            <span className="mc-header-stat-label">Events Captured</span>
+            <span className="mc-header-stat-value">{stats ? stats.total_events.toLocaleString("en-US") : events.length}</span>
+            <span className="mc-header-stat-label">Total Events</span>
           </div>
           <button
             className={`mc-sound-btn ${soundEnabled ? "active" : ""}`}
@@ -412,9 +412,9 @@ export default function MissionControlPage() {
       {/* ── Stats Row ── */}
       <div className="mc-stats-row">
         <div className="mc-stat-card blue">
-          <div className="mc-stat-value">{eventsPerHour.toLocaleString()}</div>
+          <div className="mc-stat-value">{Math.max(eventsPerHour, stats?.total_events || 0).toLocaleString("en-US")}</div>
           <div className="mc-stat-label">Events Tracked</div>
-          <div className="mc-stat-delta up">↑ Live</div>
+          <div className="mc-stat-delta up">{events.length > 0 ? `↑ ${events.length} live` : "Fleet total"}</div>
         </div>
         <div className="mc-stat-card red">
           <div className="mc-stat-value">{violationsToday}</div>

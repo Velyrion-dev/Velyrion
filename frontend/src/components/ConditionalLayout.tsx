@@ -133,7 +133,7 @@ export default function ConditionalLayout({ children }: { children: React.ReactN
             <div style={{ width: 40 }} aria-hidden="true" />
           </header>
           <div className={sidebarOpen ? "sidebar-overlay active" : "sidebar-overlay"} onClick={() => setSidebarOpen(false)} />
-          <Sidebar className={sidebarOpen ? "open" : ""} />
+          <Sidebar className={sidebarOpen ? "open" : ""} onClose={() => setSidebarOpen(false)} />
           <main className="main-content">{children}</main>
         </ToastProvider>
       );
@@ -208,7 +208,7 @@ export default function ConditionalLayout({ children }: { children: React.ReactN
         <div style={{ width: 40 }} aria-hidden="true" />
       </header>
       <div className={sidebarOpen ? "sidebar-overlay active" : "sidebar-overlay"} onClick={() => setSidebarOpen(false)} />
-      <Sidebar className={sidebarOpen ? "open" : ""} />
+      <Sidebar className={sidebarOpen ? "open" : ""} onClose={() => setSidebarOpen(false)} />
       <main className="main-content">{children}</main>
     </ToastProvider>
   );
