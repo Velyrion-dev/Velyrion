@@ -220,7 +220,7 @@ export default function BehavioralDNAPage() {
                     <div className="gs-agent-info">
                       <span className="gs-agent-name">{ag?.agent_name || p.agent_id}</span>
                       <span className="gs-agent-dept" style={{ fontFamily: "monospace", letterSpacing: 0.5 }}>
-                        {p.fingerprint}
+                        {p.fingerprint.replace(/-{2,}/g, "-")}
                       </span>
                     </div>
                     <span className="gs-score-pill" style={{ background: `${driftColor}20`, color: driftColor }}>

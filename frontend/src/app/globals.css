@@ -2056,13 +2056,18 @@ button:disabled {
   bottom: calc(100% + 6px);
   left: 12px;
   right: 12px;
-  background: var(--bg-card);
-  border: 1px solid var(--border-subtle);
+  background: #141722;
+  border: 1px solid var(--border-active);
   border-radius: 12px;
-  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.4);
+  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.65);
   z-index: 100;
   overflow: hidden;
   animation: menu-slide-up 0.15s ease-out;
+}
+[data-theme="light"] .user-menu-dropdown {
+  background: #ffffff;
+  border-color: #cbd5e1;
+  box-shadow: 0 12px 36px rgba(15, 23, 42, 0.16);
 }
 
 @keyframes menu-slide-up {
@@ -3112,10 +3117,12 @@ button:disabled {
   backdrop-filter: blur(4px);
   z-index: 40;
   opacity: 0;
+  pointer-events: none;
   transition: opacity 0.3s ease;
 }
 .sidebar-overlay.active {
   opacity: 1;
+  pointer-events: auto;
 }
 
 /* ══════════════════════════════════════════════════════════════════════════════
