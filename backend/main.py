@@ -283,7 +283,7 @@ app.include_router(workload_auth.router)
 
 # ── System Endpoints ───────────────────────────────────────────────────────────
 
-@app.get("/", tags=["system"])
+@app.api_route("/", methods=["GET", "HEAD"], tags=["system"])
 async def root():
     return {
         "system": "VELYRION",
@@ -294,7 +294,7 @@ async def root():
     }
 
 
-@app.get("/health", tags=["system"])
+@app.api_route("/health", methods=["GET", "HEAD"], tags=["system"])
 async def health_check():
     from datetime import datetime, timezone
     return {
