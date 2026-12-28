@@ -87,10 +87,10 @@ export default function LoginPage() {
       <div className="auth-container">
         <div className="auth-card">
           <div className="auth-logo">
-            <div className="auth-logo-text" style={{ fontSize: 22, fontWeight: 900, letterSpacing: "0.15em", color: "var(--text-primary)" }}>
+            <Link href="/" className="auth-logo-text" style={{ textDecoration: "none" }}>
               VELYRION
-            </div>
-            <div className="auth-logo-sub" style={{ fontSize: 11, fontWeight: 600, color: "var(--text-muted)", letterSpacing: "0.06em", textTransform: "uppercase", marginTop: 4 }}>
+            </Link>
+            <div className="auth-logo-sub">
               Enterprise Safety &amp; Control Plane
             </div>
           </div>
@@ -103,7 +103,7 @@ export default function LoginPage() {
           <form onSubmit={handleSubmit} className="auth-form">
             <div className="auth-field">
               <label>Email</label>
-              <input type="email" value={email} onChange={e => setEmail(e.target.value)} placeholder="admin@velyrion.com" required autoFocus autoComplete="email" />
+              <input type="email" value={email} onChange={e => setEmail(e.target.value)} placeholder="you@company.com" required autoFocus autoComplete="email" />
             </div>
             <div className="auth-field">
               <label>Password</label>

@@ -87,12 +87,12 @@ export default function SignupPage() {
   return (
     <div className="auth-page">
       <div className="auth-container">
-        <div className="auth-card">
-          <div className="auth-logo">
-            <div className="auth-logo-text" style={{ fontSize: 22, fontWeight: 900, letterSpacing: "0.15em", color: "var(--text-primary)" }}>
+        <div className="auth-card auth-card-compact">
+          <div className="auth-logo auth-logo-compact">
+            <Link href="/" className="auth-logo-text" style={{ textDecoration: "none" }}>
               VELYRION
-            </div>
-            <div className="auth-logo-sub" style={{ fontSize: 11, fontWeight: 600, color: "var(--text-muted)", letterSpacing: "0.06em", textTransform: "uppercase", marginTop: 4 }}>
+            </Link>
+            <div className="auth-logo-sub">
               Enterprise Safety &amp; Control Plane
             </div>
           </div>
@@ -116,14 +116,18 @@ export default function SignupPage() {
             <div className="auth-field">
               <label>Password</label>
               <input type="password" value={password} onChange={e => setPassword(e.target.value)} placeholder="At least 8 characters" required autoComplete="new-password" />
-              {password && (
+              {password ? (
                 <div className="password-strength">
                   <div className="password-strength-bar">
                     {[1, 2, 3, 4, 5].map(i => (
-                      <div key={i} className="password-strength-segment" style={{ background: i <= strength.level ? strength.color : "var(--border-color)" }} />
+                      <div key={i} className="password-strength-segment" style={{ background: i <= strength.level ? strength.color : "var(--border-active)" }} />
                     ))}
                   </div>
                   <span style={{ color: strength.color, fontSize: 11, fontWeight: 600 }}>{strength.label}</span>
+                </div>
+              ) : (
+                <div style={{ fontSize: 11, color: "var(--text-muted)", marginTop: 4 }}>
+                  Use 8+ chars with uppercase, number, and symbol for strongest security.
                 </div>
               )}
             </div>
