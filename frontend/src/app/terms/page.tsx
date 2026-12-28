@@ -2,7 +2,7 @@ import Link from "next/link";
 
 export default function TermsPage() {
   return (
-    <main style={{ maxWidth: 960, margin: "0 auto", padding: "48px 24px", color: "var(--text-primary)" }}>
+    <main className="legal-main" style={{ maxWidth: 960, margin: "0 auto", padding: "48px 24px", color: "var(--text-primary)" }}>
       <div style={{ marginBottom: 32, display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 12 }}>
         <div>
           <p style={{ margin: 0, fontSize: 12, fontWeight: 700, color: "var(--accent-purple)", textTransform: "uppercase", letterSpacing: "0.08em" }}>

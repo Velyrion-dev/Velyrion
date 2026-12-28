@@ -3,7 +3,7 @@ import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/lib/auth";
 import Link from "next/link";
-import { GoogleLogin } from "@react-oauth/google";
+import ResponsiveGoogleButton from "@/components/ResponsiveGoogleButton";
 
 function getPasswordStrength(pw: string): { level: number; label: string; color: string } {
   let score = 0;
@@ -135,7 +135,7 @@ export default function SignupPage() {
 
             <label className="auth-checkbox" style={{ marginBottom: 16 }}>
               <input type="checkbox" checked={agreed} onChange={e => setAgreed(e.target.checked)} />
-              <span>I agree to the <a href="#" className="auth-link">Terms of Service</a> and <a href="#" className="auth-link">Privacy Policy</a></span>
+              <span>I agree to the <Link href="/terms" className="auth-link">Terms of Service</Link> and <Link href="/privacy" className="auth-link">Privacy Policy</Link></span>
             </label>
 
             <button type="submit" className="auth-btn auth-btn-primary" disabled={loading}>
@@ -145,17 +145,11 @@ export default function SignupPage() {
 
           <div className="auth-divider"><span>or</span></div>
 
-          <div style={{ display: 'flex', justifyContent: 'center' }}>
-            <GoogleLogin
-              onSuccess={handleGoogleSuccess}
-              onError={() => setError("Google sign-up was cancelled or failed.")}
-              theme="filled_black"
-              size="large"
-              width="350"
-              text="signup_with"
-              shape="rectangular"
-            />
-          </div>
+          <ResponsiveGoogleButton
+            onSuccess={handleGoogleSuccess}
+            onError={() => setError("Google sign-up was cancelled or failed.")}
+            text="signup_with"
+          />
 
           <div className="auth-footer">
             Already have an account?{" "}
