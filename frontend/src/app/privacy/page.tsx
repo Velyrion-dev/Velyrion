@@ -45,7 +45,7 @@ const FIELD_MATRIX = [
 
 export default function PrivacyPage() {
   return (
-    <main style={{ maxWidth: 960, margin: "0 auto", padding: "48px 24px", color: "var(--text-primary)" }}>
+    <main className="legal-main" style={{ maxWidth: 960, margin: "0 auto", padding: "48px 24px", color: "var(--text-primary)" }}>
       <div style={{ marginBottom: 32, display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 12 }}>
         <div>
           <p style={{ margin: 0, fontSize: 12, fontWeight: 700, color: "var(--accent-cyan)", textTransform: "uppercase", letterSpacing: "0.08em" }}>
@@ -71,7 +71,7 @@ export default function PrivacyPage() {
       <section className="card" style={{ padding: 24, marginBottom: 24 }}>
         <h2 style={{ margin: "0 0 16px", fontSize: 18 }}>Per-Field Collection &amp; Retention Matrix</h2>
         <div className="data-table-wrapper">
-        <table className="data-table" style={{ width: "100%" }}>
+        <table className="data-table" style={{ width: "100%", minWidth: 720 }}>
           <thead>
             <tr>
               <th>Payload Field</th>

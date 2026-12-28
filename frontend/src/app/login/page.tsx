@@ -3,7 +3,7 @@ import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/lib/auth";
 import Link from "next/link";
-import { GoogleLogin } from "@react-oauth/google";
+import ResponsiveGoogleButton from "@/components/ResponsiveGoogleButton";
 
 export default function LoginPage() {
   const [email, setEmail] = useState("");
@@ -119,17 +119,11 @@ export default function LoginPage() {
 
           <div className="auth-divider"><span>or</span></div>
 
-          <div style={{ display: 'flex', justifyContent: 'center' }}>
-            <GoogleLogin
-              onSuccess={handleGoogleSuccess}
-              onError={() => setError("Google sign-in was cancelled or failed.")}
-              theme="filled_black"
-              size="large"
-              width="350"
-              text="signin_with"
-              shape="rectangular"
-            />
-          </div>
+          <ResponsiveGoogleButton
+            onSuccess={handleGoogleSuccess}
+            onError={() => setError("Google sign-in was cancelled or failed.")}
+            text="signin_with"
+          />
 
           <div className="auth-footer">
             Don&apos;t have an account?{" "}

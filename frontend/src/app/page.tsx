@@ -443,11 +443,11 @@ export default function LandingPage() {
               </div>
 
               <div className="sim-verdict-box">
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
                   <span className={`sim-status-badge ${curScenario.badgeClass}`}>
                     ● {curScenario.status}
                   </span>
-                  <span style={{ fontSize: 11, color: "var(--text-muted)" }}>Policy Rule: {curScenario.policyRule}</span>
+                  <span style={{ fontSize: 11, color: "var(--text-muted)", lineHeight: 1.4 }}>Policy Rule: {curScenario.policyRule}</span>
                 </div>
 
                 <div style={{ fontSize: 13, color: "var(--text-primary)", lineHeight: 1.5 }}>
@@ -659,7 +659,7 @@ export default function LandingPage() {
         <div style={{ maxWidth: 960, margin: "0 auto", display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))", gap: 16 }}>
           {REGULATORY_ITEMS.map((item, idx) => (
             <div key={idx} className="bproblem-card" style={{ padding: 22 }}>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 6, marginBottom: 8 }}>
                 <span style={{ fontSize: 14, fontWeight: 700, color: "var(--text-primary)" }}>{item.reg}</span>
                 <span style={{ fontSize: 10, fontWeight: 700, padding: "2px 8px", borderRadius: 4, background: "rgba(16, 185, 129, 0.15)", color: "var(--accent-green)", border: "1px solid rgba(16, 185, 129, 0.25)" }}>
                   {item.status}
@@ -785,11 +785,11 @@ export default function LandingPage() {
         </div>
         <div className="footer-bottom" style={{ display: "flex", justifyContent: "center", gap: 12, flexWrap: "wrap" }}>
           <span>© 2026 Velyrion Inc. All rights reserved.</span>
-          <span>·</span>
+          <span className="footer-sep" aria-hidden="true">·</span>
           <Link href="/privacy" style={{ color: "inherit", textDecoration: "underline", textUnderlineOffset: 3 }}>Privacy &amp; Retention Policy</Link>
-          <span>·</span>
+          <span className="footer-sep" aria-hidden="true">·</span>
           <Link href="/security" style={{ color: "inherit", textDecoration: "underline", textUnderlineOffset: 3 }}>Security &amp; SLA Scope</Link>
-          <span>·</span>
+          <span className="footer-sep" aria-hidden="true">·</span>
           <Link href="/terms" style={{ color: "inherit", textDecoration: "underline", textUnderlineOffset: 3 }}>Terms of Service</Link>
         </div>
       </footer>
