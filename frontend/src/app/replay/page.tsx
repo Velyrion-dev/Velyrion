@@ -75,9 +75,9 @@ export default function ReplayPage() {
       </div>
 
       {/* Agent Selector */}
-      <div className="search-bar" style={{ display: "flex", gap: 12, alignItems: "center" }}>
+      <div className="search-bar" style={{ display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
         <select className="filter-select" value={selectedAgent} onChange={e => loadReplay(e.target.value)}
-          style={{ minWidth: 250 }}>
+          style={{ width: "100%", maxWidth: 360 }}>
           <option value="">Select an agent to replay...</option>
           {agents.map(a => (
             <option key={a.agent_id} value={a.agent_id}>
@@ -187,22 +187,22 @@ export default function ReplayPage() {
                       opacity: playingIdx >= 0 && !isPast && !isActive ? 0.3 : 1,
                     }}>
                     {/* Event Row */}
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                      <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-                        <span style={{ color: "var(--text-muted)", fontSize: 11, fontFamily: "monospace", minWidth: 50 }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+                      <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", minWidth: 0, flex: "1 1 220px" }}>
+                        <span style={{ color: "var(--text-muted)", fontSize: 11, fontFamily: "monospace" }}>
                           #{idx + 1}
                         </span>
-                        <span style={{ fontSize: 12, color: "var(--text-muted)", minWidth: 130 }}>
+                        <span style={{ fontSize: 12, color: "var(--text-muted)" }}>
                           {formatTS(event.timestamp)}
                         </span>
                         <code style={{ fontSize: 11, padding: "2px 6px", borderRadius: 4, background: "var(--bg-secondary)", color: "var(--accent-cyan)" }}>
                           {event.tool_used}
                         </code>
-                        <span style={{ fontSize: 13, maxWidth: 400, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                        <span style={{ fontSize: 13, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: "100%" }}>
                           {event.task_description}
                         </span>
                       </div>
-                      <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                      <div style={{ display: "flex", alignItems: "center", gap: 10, flexShrink: 0 }}>
                         <span style={{ fontWeight: 700, fontSize: 13, color: event.confidence_score >= 0.8 ? "var(--accent-green)" : event.confidence_score >= 0.6 ? "var(--accent-yellow)" : "var(--accent-red)" }}>
                           {(event.confidence_score * 100).toFixed(0)}%
                         </span>
@@ -218,7 +218,7 @@ export default function ReplayPage() {
                         marginTop: 12, padding: 16, background: "var(--bg-primary)",
                         borderRadius: 8, border: "1px solid var(--border-color)",
                       }}>
-                        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16, fontSize: 13 }}>
+                        <div className="responsive-grid-2" style={{ gap: 16, fontSize: 13 }}>
                           <div>
                             <strong style={{ color: "var(--accent-cyan)" }}>Input:</strong>
                             <pre style={{ marginTop: 4, whiteSpace: "pre-wrap", color: "var(--text-muted)", fontSize: 11, maxHeight: 120, overflow: "auto" }}>
@@ -248,7 +248,7 @@ export default function ReplayPage() {
 
           {/* Violations & Anomalies */}
           {(replay.violations.length > 0 || replay.anomalies.length > 0) && (
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 20, marginTop: 20 }}>
+            <div className="responsive-grid-2" style={{ gap: 20, marginTop: 20 }}>
               {replay.violations.length > 0 && (
                 <div className="card" style={{ padding: 20 }}>
                   <h3 style={{ fontSize: 15, marginBottom: 12 }}>Violations ({replay.violations.length})</h3>

@@ -80,7 +80,7 @@ export default function IncidentsPage() {
             )}
           </div>
 
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 16, marginBottom: 16 }}>
+          <div className="responsive-grid-3" style={{ gap: 16, marginBottom: 16 }}>
             <div>
               <div style={{ fontSize: 11, color: "var(--text-muted)", textTransform: "uppercase", marginBottom: 4 }}>Agent ID</div>
               <code style={{ color: "var(--accent-cyan)", fontSize: 13 }}>{inc.agent_id}</code>

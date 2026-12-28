@@ -85,7 +85,7 @@ export default function WebhooksPage() {
 
       {/* Webhook Cards */}
       {loading ? (
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
+        <div className="responsive-grid-2" style={{ gap: 16 }}>
           {[...Array(2)].map((_, i) => <div key={i} className="card" style={{ padding: 20, height: 140 }}><div className="loading-shimmer" style={{ height: 100 }} /></div>)}
         </div>
       ) : webhooks.length === 0 ? (
@@ -100,7 +100,7 @@ export default function WebhooksPage() {
           )}
         </div>
       ) : (
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16, marginBottom: 24 }}>
+        <div className="responsive-grid-2" style={{ gap: 16, marginBottom: 24 }}>
           {webhooks.filter(w => !w.name.startsWith("[DELETED]")).map(wh => {
             const ch = channelInfo(wh.channel);
             const totalDeliveries = wh.deliveries + wh.failures;
@@ -289,7 +289,7 @@ function WebhookForm({ onDone }: { onDone: () => void }) {
       <h3 style={{ margin: "0 0 16px", fontSize: 15 }}>Register Webhook</h3>
       {error && <div style={{ color: "var(--accent-red)", fontSize: 13, marginBottom: 12, padding: "8px 12px", borderRadius: 8, background: "rgba(239,68,68,0.1)" }}>{error}</div>}
 
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 16, marginBottom: 16 }}>
+      <div className="responsive-grid-3" style={{ gap: 16, marginBottom: 16 }}>
         <div>
           <label style={labelStyle}>Name *</label>
           <input style={inputStyle} value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} placeholder="e.g. Slack #security-alerts" required />
