@@ -138,9 +138,9 @@ export default function ForensicsPage() {
                   className={`fr-incident-card ${selectedViolation?.violation_id === v.violation_id ? "active" : ""}`}
                   onClick={() => selectViolation(v)}
                 >
-                  <div className="fr-incident-top">
-                    <span className="fr-incident-type">{v.violation_type}</span>
-                    <span className="mc-feed-risk" style={{ fontSize: 9 }}>{v.severity}</span>
+                  <div className="fr-incident-top" style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", flexWrap: "wrap", gap: 6 }}>
+                    <span className="fr-incident-type" style={{ minWidth: 0, flex: "1 1 160px", overflowWrap: "anywhere", textAlign: "left" }}>{v.violation_type}</span>
+                    <span className="mc-feed-risk" style={{ fontSize: 9, flexShrink: 0 }}>{v.severity}</span>
                   </div>
                   <div className="fr-incident-agent">{getAgent(v.agent_id)?.agent_name || v.agent_id}</div>
                   <div className="fr-incident-time">{formatDate(v.timestamp)}</div>
