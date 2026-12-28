@@ -14,6 +14,7 @@ import {
   ShieldCheck,
   ArrowUpRight,
   RefreshCw,
+  Zap,
 } from "lucide-react";
 
 function HealthBar({ score }: { score: number }) {
@@ -307,7 +308,7 @@ export default function DashboardPage() {
                 style={{ justifyContent: "space-between" }}
               >
                 <span>{seedingSample ? "Loading Multi-Cloud Fleet..." : "3. Load Multi-Cloud Sample Fleet"}</span>
-                <span>⚡</span>
+                <Zap size={14} />
               </button>
             ) : (
               <Link href="/docs" className="btn btn-secondary btn-sm" style={{ justifyContent: "space-between" }}>

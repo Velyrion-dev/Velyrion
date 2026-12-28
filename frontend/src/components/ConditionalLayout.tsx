@@ -1,12 +1,68 @@
 "use client";
 import { usePathname, useRouter } from "next/navigation";
 import Sidebar from "./Sidebar";
+import PublicShell from "./PublicShell";
 import { ToastProvider } from "./ToastProvider";
 import { useAuth } from "@/lib/auth";
 import { useState, useEffect } from "react";
 import { Menu, X } from "lucide-react";
 
-const PUBLIC_PATHS = ["/", "/login", "/signup", "/forgot-password", "/reset-password", "/accept-invite", "/privacy", "/security", "/terms"];
+const PUBLIC_PATHS = [
+  "/",
+  "/login",
+  "/signup",
+  "/forgot-password",
+  "/reset-password",
+  "/accept-invite",
+  "/privacy",
+  "/security",
+  "/terms",
+];
+
+// Publicly readable pages that adopt Sidebar when signed in, or PublicShell when browsing anonymously
+const HYBRID_PATHS = ["/docs", "/status"];
+
+// Valid authenticated route prefixes so unknown URLs render not-found.tsx instead of redirecting to /login
+const KNOWN_PROTECTED_PREFIXES = [
+  "/admin",
+  "/agents",
+  "/alerts",
+  "/analytics",
+  "/anomalies",
+  "/approvals",
+  "/behavioral-dna",
+  "/compare",
+  "/connect",
+  "/copilot",
+  "/cost-optimizer",
+  "/dashboard",
+  "/events",
+  "/forensics",
+  "/governance-score",
+  "/graph",
+  "/heatmap",
+  "/incidents",
+  "/insurance-scoring",
+  "/leaderboard",
+  "/live",
+  "/mcp-gateway",
+  "/mission-control",
+  "/multi-agent",
+  "/oags",
+  "/org",
+  "/policies",
+  "/regulatory",
+  "/replay",
+  "/reports",
+  "/sandbox",
+  "/settings",
+  "/threat-intel",
+  "/trust-mesh",
+  "/trust-registry",
+  "/violations",
+  "/war-room",
+  "/webhooks",
+];
 
 export default function ConditionalLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
@@ -15,6 +71,10 @@ export default function ConditionalLayout({ children }: { children: React.ReactN
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
   const isPublic = PUBLIC_PATHS.includes(pathname);
+  const isHybrid = HYBRID_PATHS.includes(pathname);
+  const isKnownProtected = KNOWN_PROTECTED_PREFIXES.some(
+    (prefix) => pathname === prefix || pathname.startsWith(prefix + "/")
+  );
 
   // Close sidebar on route change (mobile UX)
   useEffect(() => {
@@ -22,10 +82,10 @@ export default function ConditionalLayout({ children }: { children: React.ReactN
   }, [pathname]);
 
   useEffect(() => {
-    if (!isLoading && !isAuthenticated && !isPublic) {
+    if (!isLoading && !isAuthenticated && !isPublic && !isHybrid && isKnownProtected) {
       router.replace("/login");
     }
-  }, [isLoading, isAuthenticated, isPublic, router]);
+  }, [isLoading, isAuthenticated, isPublic, isHybrid, isKnownProtected, router]);
 
   // Lock background body scroll while mobile drawer is open
   useEffect(() => {
@@ -34,12 +94,65 @@ export default function ConditionalLayout({ children }: { children: React.ReactN
     return () => { document.body.style.overflow = ""; };
   }, [sidebarOpen]);
 
-  // Public pages (landing, login, signup)
+  // Fully public routes (landing, auth, legal)
   if (isPublic) {
     return <ToastProvider>{children}</ToastProvider>;
   }
 
-  // Loading auth state
+  // Hybrid public routes (/docs, /status): immediately render in PublicShell for guests,
+  // or upgrade to authenticated Sidebar workspace once session is confirmed
+  if (isHybrid) {
+    if (!isLoading && isAuthenticated) {
+      const appEnv = process.env.NEXT_PUBLIC_APP_ENV;
+      return (
+        <ToastProvider>
+          <header className="mobile-topbar">
+            <button
+              className="mobile-menu-toggle"
+              onClick={() => setSidebarOpen(!sidebarOpen)}
+              aria-label={sidebarOpen ? "Close navigation menu" : "Open navigation menu"}
+              aria-expanded={sidebarOpen}
+            >
+              {sidebarOpen ? <X size={19} /> : <Menu size={19} />}
+            </button>
+            <div className="mobile-topbar-brand">
+              <span className="mobile-topbar-title">VELYRION</span>
+              {appEnv && appEnv !== "prod" && (
+                <span
+                  className="mobile-topbar-badge"
+                  style={
+                    appEnv === "uat"
+                      ? { background: "rgba(245, 158, 11, 0.18)", color: "#f59e0b", borderColor: "rgba(245, 158, 11, 0.35)" }
+                      : { background: "rgba(59, 130, 246, 0.18)", color: "#60a5fa", borderColor: "rgba(59, 130, 246, 0.35)" }
+                  }
+                >
+                  {appEnv.toUpperCase()}
+                </span>
+              )}
+            </div>
+            <div style={{ width: 40 }} aria-hidden="true" />
+          </header>
+          <div className={sidebarOpen ? "sidebar-overlay active" : "sidebar-overlay"} onClick={() => setSidebarOpen(false)} />
+          <Sidebar className={sidebarOpen ? "open" : ""} />
+          <main className="main-content">{children}</main>
+        </ToastProvider>
+      );
+    }
+    return (
+      <ToastProvider>
+        <PublicShell>
+          <div className="hybrid-public-wrap">{children}</div>
+        </PublicShell>
+      </ToastProvider>
+    );
+  }
+
+  // Unknown route — let Next.js render app/not-found.tsx cleanly without redirecting to /login
+  if (!isKnownProtected) {
+    return <ToastProvider>{children}</ToastProvider>;
+  }
+
+  // Loading auth state for protected routes
   if (isLoading) {
     return (
       <div style={{
