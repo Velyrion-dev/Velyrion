@@ -109,7 +109,8 @@ export default function HeatmapPage() {
             </div>
           )}
         </div>
-        <div className="hm-container">
+        <div className="hm-scroll">
+        <div className="hm-container" style={{ minWidth: 680 }}>
           {/* Day labels */}
           <div className="hm-day-labels">
             {DAYS.map((d, i) => <div key={i} className="hm-day-label">{d}</div>)}
@@ -139,6 +140,7 @@ export default function HeatmapPage() {
               ))}
             </div>
           </div>
+        </div>
         </div>
         {/* Legend */}
         <div className="hm-legend">

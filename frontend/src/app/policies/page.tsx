@@ -197,7 +197,7 @@ export default function PoliciesPage() {
       {showCreate && canManagePolicies && (
         <form onSubmit={handleCreatePolicy} className="card" style={{ padding: 20, marginBottom: 20 }}>
           <h3 style={{ margin: "0 0 12px", fontSize: 15 }}>Create Custom Runtime Policy</h3>
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, marginBottom: 12 }}>
+          <div className="responsive-grid-2" style={{ gap: 12, marginBottom: 12 }}>
             <div>
               <label style={{ fontSize: 11, color: "var(--text-muted)", display: "block", marginBottom: 4 }}>Policy Name</label>
               <input className="search-input" value={newName} onChange={e => setNewName(e.target.value)} placeholder="e.g. Customer PII Guardrail" required />
@@ -245,7 +245,7 @@ export default function PoliciesPage() {
       )}
 
       {/* Policy List */}
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 2fr", gap: 20 }}>
+      <div className="responsive-sidebar-grid" style={{ gap: 20 }}>
         <div>
           <div className="card" style={{ padding: 0 }}>
             <div style={{ padding: "14px 20px", borderBottom: "1px solid var(--border-color)", display: "flex", alignItems: "center", gap: 8 }}>

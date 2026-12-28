@@ -413,9 +413,8 @@ function RegisterForm({ onDone }: { onDone: () => void }) {
         </div>
       )}
       <div
+        className="responsive-grid-3"
         style={{
-          display: "grid",
-          gridTemplateColumns: "1fr 1fr 1fr",
           gap: 14,
           marginBottom: 16,
         }}

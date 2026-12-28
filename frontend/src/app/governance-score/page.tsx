@@ -243,7 +243,7 @@ export default function GovernanceScorePage() {
           </div>
         </div>
 
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 16, alignItems: "center" }}>
+        <div className="responsive-grid-3" style={{ gap: 16, alignItems: "center" }}>
           <div style={{ padding: "14px 16px", background: "var(--bg-secondary)", borderRadius: 8, border: "1px solid var(--border-subtle)" }}>
             <div style={{ fontSize: 11, color: "var(--text-muted)", textTransform: "uppercase", fontWeight: 700, letterSpacing: "0.04em", marginBottom: 6 }}>
               Certified Agents

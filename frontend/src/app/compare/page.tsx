@@ -177,8 +177,8 @@ export default function ComparePage() {
 
       {/* Comparison Table */}
       {a && b && (
-        <div className="cmp-table-section">
-          <table className="an-table cmp-table">
+        <div className="cmp-table-section scroll-x">
+          <table className="an-table cmp-table" style={{ minWidth: 500 }}>
             <thead>
               <tr>
                 <th style={{ width: 220 }}>{a.agent_name}</th>
