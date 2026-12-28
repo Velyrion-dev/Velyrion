@@ -27,6 +27,13 @@ export default function ConditionalLayout({ children }: { children: React.ReactN
     }
   }, [isLoading, isAuthenticated, isPublic, router]);
 
+  // Lock background body scroll while mobile drawer is open
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    document.body.style.overflow = sidebarOpen ? "hidden" : "";
+    return () => { document.body.style.overflow = ""; };
+  }, [sidebarOpen]);
+
   // Public pages (landing, login, signup)
   if (isPublic) {
     return <ToastProvider>{children}</ToastProvider>;
@@ -57,16 +64,36 @@ export default function ConditionalLayout({ children }: { children: React.ReactN
     return null;
   }
 
-  // Authenticated — show sidebar layout
+  // Authenticated — show sticky mobile header + slide-over sidebar layout
+  const appEnv = process.env.NEXT_PUBLIC_APP_ENV;
   return (
     <ToastProvider>
-      <button
-        className="mobile-menu-toggle"
-        onClick={() => setSidebarOpen(!sidebarOpen)}
-        aria-label="Toggle menu"
-      >
-        {sidebarOpen ? <X size={18} /> : <Menu size={18} />}
-      </button>
+      <header className="mobile-topbar">
+        <button
+          className="mobile-menu-toggle"
+          onClick={() => setSidebarOpen(!sidebarOpen)}
+          aria-label={sidebarOpen ? "Close navigation menu" : "Open navigation menu"}
+          aria-expanded={sidebarOpen}
+        >
+          {sidebarOpen ? <X size={19} /> : <Menu size={19} />}
+        </button>
+        <div className="mobile-topbar-brand">
+          <span className="mobile-topbar-title">VELYRION</span>
+          {appEnv && appEnv !== "prod" && (
+            <span
+              className="mobile-topbar-badge"
+              style={
+                appEnv === "uat"
+                  ? { background: "rgba(245, 158, 11, 0.18)", color: "#f59e0b", borderColor: "rgba(245, 158, 11, 0.35)" }
+                  : { background: "rgba(59, 130, 246, 0.18)", color: "#60a5fa", borderColor: "rgba(59, 130, 246, 0.35)" }
+              }
+            >
+              {appEnv.toUpperCase()}
+            </span>
+          )}
+        </div>
+        <div style={{ width: 40 }} aria-hidden="true" />
+      </header>
       <div className={sidebarOpen ? "sidebar-overlay active" : "sidebar-overlay"} onClick={() => setSidebarOpen(false)} />
       <Sidebar className={sidebarOpen ? "open" : ""} />
       <main className="main-content">{children}</main>

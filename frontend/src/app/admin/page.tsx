@@ -142,7 +142,7 @@ export default function PlatformAdminPage() {
             })}
           </div>
 
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "1rem" }}>
+          <div className="responsive-grid-2" style={{ gap: "1rem" }}>
             <button onClick={() => setTab("users")} style={{
               padding: "1.5rem", borderRadius: 12, border: "1px solid rgba(59,130,246,0.2)",
               background: "rgba(59,130,246,0.05)", color: "#60a5fa", cursor: "pointer",
@@ -168,7 +168,7 @@ export default function PlatformAdminPage() {
             All Platform Users ({users.length})
           </h2>
           <div style={{ overflowX: "auto" }}>
-            <table style={{ width: "100%", borderCollapse: "collapse" }}>
+            <table style={{ width: "100%", minWidth: 560, borderCollapse: "collapse" }}>
               <thead>
                 <tr style={{ borderBottom: "1px solid rgba(255,255,255,0.1)" }}>
                   {["Name", "Email", "Role", "Orgs", "Google", "Verified", "Created", "Actions"].map((h) => (
