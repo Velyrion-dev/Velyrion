@@ -1,5 +1,6 @@
 "use client";
 import { createContext, useContext, useEffect, useState, useCallback, ReactNode } from "react";
+import { refreshSessionTokens } from "./api";
 
 interface OrgData {
   org_id: string;
@@ -62,20 +63,35 @@ async function authFetch(path: string, options: RequestInit = {}) {
   }
 }
 
+class AuthHttpError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
 async function authFetchWithToken(path: string, options: RequestInit = {}) {
   const token = localStorage.getItem("velyrion_access_token");
-  if (!token) throw new Error("Not authenticated");
-  const res = await fetch(`${API_BASE}${path}`, {
-    ...options,
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${token}`,
-      ...options.headers,
-    },
-  });
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.detail || "Request failed");
-  return data;
+  if (!token) throw new AuthHttpError(401, "Not authenticated");
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 15000);
+  try {
+    const res = await fetch(`${API_BASE}${path}`, {
+      ...options,
+      signal: controller.signal,
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+        ...options.headers,
+      },
+    });
+    const data = await res.json().catch(() => ({ detail: res.statusText }));
+    if (!res.ok) throw new AuthHttpError(res.status, data.detail || "Request failed");
+    return data;
+  } finally {
+    clearTimeout(timeoutId);
+  }
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
@@ -96,20 +112,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(null);
   };
 
-  const tryRefresh = useCallback(async (): Promise<boolean> => {
-    const refreshToken = localStorage.getItem("velyrion_refresh_token");
-    if (!refreshToken) return false;
-    try {
-      const data = await authFetch("/api/auth/refresh", {
-        method: "POST",
-        body: JSON.stringify({ refresh_token: refreshToken }),
-      });
-      saveTokens(data.access_token, data.refresh_token, data.user);
-      return true;
-    } catch {
-      clearTokens();
-      return false;
+  const tryRefresh = useCallback(async (): Promise<"refreshed" | "invalid" | "transient_error"> => {
+    const result = await refreshSessionTokens();
+    if (result.status === "refreshed") {
+      if (result.user) {
+        setUser(result.user as UserData);
+      } else {
+        const cachedUser = localStorage.getItem("velyrion_user");
+        if (cachedUser) {
+          try { setUser(JSON.parse(cachedUser)); } catch { /* ignore */ }
+        }
+      }
+      return "refreshed";
     }
+    if (result.status === "invalid") {
+      clearTokens();
+      return "invalid";
+    }
+    // Keep cached session on transient 5xx/timeout/network blips
+    return "transient_error";
   }, []);
 
   // Check auth on mount
@@ -133,10 +154,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         const me = await authFetchWithToken("/api/auth/me");
         setUser(me);
         localStorage.setItem("velyrion_user", JSON.stringify(me));
-      } catch {
-        // Token might be expired, try refresh
-        const refreshed = await tryRefresh();
-        if (!refreshed) clearTokens();
+      } catch (err) {
+        // Only refresh & potentially clear tokens when the server actually rejected our JWT with 401
+        if (err instanceof AuthHttpError && err.status === 401) {
+          await tryRefresh();
+        }
       }
 
       setIsLoading(false);
