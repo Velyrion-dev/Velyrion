@@ -10,7 +10,9 @@ import {
   Link2,
   ShieldCheck,
   Radio,
+  RefreshCw,
 } from "lucide-react";
+import { api, refreshSessionTokens } from "@/lib/api";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || "https://velyrion.onrender.com";
 const WS_BASE = API_BASE.replace("https://", "wss://").replace("http://", "ws://") + "/ws/events";
@@ -65,19 +67,6 @@ function getToken(): string | null {
   return localStorage.getItem("velyrion_access_token");
 }
 
-async function fetchData<T>(path: string): Promise<T | null> {
-  try {
-    const token = getToken();
-    const headers: Record<string, string> = { "Content-Type": "application/json" };
-    if (token) headers["Authorization"] = `Bearer ${token}`;
-    const res = await fetch(`${API_BASE}${path}`, { headers });
-    if (!res.ok) return null;
-    return await res.json();
-  } catch (_e) {
-    return null;
-  }
-}
-
 export default function LiveFeedPage() {
   const [events, setEvents] = useState<LiveEvent[]>([]);
   const [connected, setConnected] = useState(false);
@@ -92,14 +81,25 @@ export default function LiveFeedPage() {
   const feedRef = useRef<HTMLDivElement>(null);
   const wsRef = useRef<WebSocket | null>(null);
 
-  // Load predictions & chain on mount
+  // Load predictions & chain on mount via shared auth-refreshing API client
   useEffect(() => {
-    fetchData<Prediction[]>("/api/predictions")
-      .then((d) => { if (d) setPredictions(d); })
-      .finally(() => setPredictionsLoaded(true));
-    fetchData<ChainEntry[]>("/api/audit/chain?limit=15").then((d) => { if (d) setChain(d); });
-    fetchData<typeof chainStatus>("/api/audit/verify").then((d) => { if (d) setChainStatus(d); });
-  }, []);
+    let active = true;
+    api.getPredictions()
+      .then((d) => { if (active) setPredictions(d); })
+      .catch((err: unknown) => {
+        if (active) setError((prev) => prev || (err instanceof Error ? err.message : "Failed to load predictions"));
+      })
+      .finally(() => { if (active) setPredictionsLoaded(true); });
+    api.getAuditChain(15)
+      .then((d) => { if (active) setChain(d); })
+      .catch((err: unknown) => {
+        if (active) setError((prev) => prev || (err instanceof Error ? err.message : "Failed to load audit chain"));
+      });
+    api.verifyAuditChain()
+      .then((d) => { if (active) setChainStatus(d); })
+      .catch(() => { /* surfaced by sibling requests if auth fails */ });
+    return () => { active = false; };
+  }, [reconnectTrigger]);
 
   // Seed initial events via HTTP snapshot + WebSocket live stream with bounded backoff
   useEffect(() => {
@@ -109,10 +109,11 @@ export default function LiveFeedPage() {
     let alive = true;
     let attempts = 0;
 
-    // Seed initial recent audit events via REST so feed works even if WS is warming up
-    fetchData<{ event_id: string; agent_id: string; timestamp: string; tool_used: string; task_description: string; risk_level: string }[]>("/api/events?limit=25")
+    // Seed initial recent audit events via REST (with automatic JWT refresh)
+    api.getEvents(25)
       .then((recent) => {
         if (!alive || !Array.isArray(recent) || recent.length === 0) return;
+        setError(null);
         setEvents((prev) => {
           if (prev.length > 0) return prev;
           return recent.map((ev) => ({
@@ -121,6 +122,7 @@ export default function LiveFeedPage() {
             data: {
               event_id: ev.event_id,
               agent_id: ev.agent_id,
+              agent_name: ev.agent_name,
               tool_used: ev.tool_used,
               task_description: ev.task_description,
               risk_level: ev.risk_level,
@@ -128,10 +130,20 @@ export default function LiveFeedPage() {
           }));
         });
       })
-      .catch(() => { /* ignore initial seed failure */ });
+      .catch((err: unknown) => {
+        if (alive) setError(err instanceof Error ? err.message : "Failed to load recent events");
+      });
 
-    function connect() {
+    async function connect() {
       if (!alive) return;
+      if (attempts > 0) {
+        const refreshed = await refreshSessionTokens();
+        if (refreshed.status === "invalid") {
+          setConnected(false);
+          setWsState("AUTH_REQUIRED");
+          return;
+        }
+      }
       const token = getToken();
       if (!token) {
         setConnected(false);
@@ -194,20 +206,44 @@ export default function LiveFeedPage() {
 
   const riskColor = (level: string) => SEVERITY_COLORS[level] || "#8b95a5";
 
-  if (error) {
-    return (
-      <div>
-        <div className="page-header"><h1>Live Feed</h1><p>Error: {error}</p></div>
-      </div>
-    );
-  }
-
   return (
     <div>
       <div className="page-header">
         <h1>Live Feed</h1>
         <p>Real-time WebSocket stream — events, violations, and anomalies as they happen</p>
       </div>
+
+      {error && (
+        <div
+          role="alert"
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 12,
+            flexWrap: "wrap",
+            padding: "12px 16px",
+            marginBottom: 16,
+            borderRadius: 10,
+            background: "rgba(255, 59, 92, 0.1)",
+            border: "1px solid rgba(255, 59, 92, 0.35)",
+            color: "var(--text-primary)",
+            fontSize: 13,
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <AlertTriangle style={{ width: 16, height: 16, color: "var(--accent-red)", flexShrink: 0 }} />
+            <span>Unable to refresh live telemetry: {error}</span>
+          </div>
+          <button
+            className="btn btn-secondary btn-sm"
+            onClick={() => { setError(null); setReconnectTrigger((n) => n + 1); }}
+            style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
+          >
+            <RefreshCw style={{ width: 13, height: 13 }} /> Retry
+          </button>
+        </div>
+      )}
 
       {/* Connection Status + Controls */}
       <div style={{ display: "flex", gap: 12, marginBottom: 20, flexWrap: "wrap" }}>
@@ -262,7 +298,9 @@ export default function LiveFeedPage() {
           >
             {events.length === 0 ? (
               <div style={{ color: "var(--text-muted)", textAlign: "center", padding: 40 }}>
-                <div style={{ fontSize: 32, marginBottom: 10 }}></div>
+                <div style={{ marginBottom: 10, display: "flex", justifyContent: "center" }}>
+                  <Radio style={{ width: 28, height: 28, opacity: 0.5 }} />
+                </div>
                 <div>Waiting for events...</div>
                 <div style={{ fontSize: 11, marginTop: 6 }}>Run the live agent simulator to see real-time events</div>
               </div>
@@ -382,8 +420,10 @@ export default function LiveFeedPage() {
             <div style={{ fontSize: 11, fontFamily: "'JetBrains Mono', monospace" }}>
               {chain.slice(0, 8).map((c) => (
                 <div key={c.event_id} style={{ display: "flex", gap: 8, padding: "4px 0", borderBottom: "1px solid var(--border-subtle)", alignItems: "center" }}>
-                  <span style={{ color: c.hash_linked ? "var(--accent-green)" : "var(--text-muted)" }}>
-                    {c.hash_linked ? "" : "️"}
+                  <span style={{ color: c.hash_linked ? "var(--accent-green)" : "var(--accent-yellow)", display: "inline-flex", alignItems: "center" }}>
+                    {c.hash_linked
+                      ? <CheckCircle2 style={{ width: 12, height: 12 }} />
+                      : <AlertTriangle style={{ width: 12, height: 12 }} />}
                   </span>
                   <span style={{ color: "var(--accent-purple)", minWidth: 110 }}>{c.event_hash}</span>
                   <span style={{ color: "var(--text-muted)" }}>←</span>

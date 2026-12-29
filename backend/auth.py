@@ -1,6 +1,7 @@
 """Authentication utilities — JWT tokens, password hashing, FastAPI dependencies."""
 
 import os
+import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
@@ -30,7 +31,7 @@ if not _jwt_secret:
 
 JWT_SECRET = _jwt_secret
 JWT_ALGORITHM = os.getenv("JWT_ALGORITHM", "HS256")
-ACCESS_TOKEN_EXPIRE_MINUTES = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "15"))
+ACCESS_TOKEN_EXPIRE_MINUTES = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "60"))
 REFRESH_TOKEN_EXPIRE_DAYS = int(os.getenv("REFRESH_TOKEN_EXPIRE_DAYS", "7"))
 
 GOOGLE_CLIENT_ID = os.getenv("GOOGLE_CLIENT_ID", "")
@@ -50,7 +51,7 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
 # ── JWT Token Creation ───────────────────────────────────────────────────────
 
 def create_access_token(user_id: str, email: str, role: str, name: str = "") -> str:
-    """Create a short-lived access token (15 min default)."""
+    """Create an access token (60 min default)."""
     expire = datetime.now(timezone.utc) + timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
     payload = {
         "sub": user_id,
@@ -69,6 +70,7 @@ def create_refresh_token(user_id: str) -> tuple[str, datetime]:
     payload = {
         "sub": user_id,
         "type": "refresh",
+        "jti": uuid.uuid4().hex,
         "exp": expire,
     }
     token = jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALGORITHM)

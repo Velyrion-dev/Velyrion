@@ -1,5 +1,7 @@
 "use client";
 import { useEffect, useState, useCallback } from "react";
+import Link from "next/link";
+import { AlertTriangle, RefreshCw } from "lucide-react";
 import { api, AuditEvent } from "@/lib/api";
 
 function formatTime(ts: string) {
@@ -22,16 +24,24 @@ function formatClock(d: Date) {
 export default function EventsPage() {
   const [events, setEvents] = useState<AuditEvent[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [riskFilter, setRiskFilter] = useState("");
   const [autoRefresh, setAutoRefresh] = useState(true);
   const [lastUpdate, setLastUpdate] = useState<Date | null>(null);
 
   const reload = useCallback(() => {
-    api.getEvents(200).then(data => {
-      setEvents(data);
-      setLastUpdate(new Date());
-    }).finally(() => setLoading(false));
+    api.getEvents(200)
+      .then(data => {
+        setEvents(data);
+        setError(null);
+        setLastUpdate(new Date());
+      })
+      .catch((err: unknown) => {
+        const message = err instanceof Error ? err.message : "Failed to load events";
+        setError(message);
+      })
+      .finally(() => setLoading(false));
   }, []);
 
   useEffect(() => {
@@ -92,6 +102,43 @@ export default function EventsPage() {
         </span>
       </div>
 
+      {error && (
+        <div
+          role="alert"
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 12,
+            flexWrap: "wrap",
+            padding: "12px 16px",
+            marginBottom: 16,
+            borderRadius: 10,
+            background: "rgba(255, 59, 92, 0.1)",
+            border: "1px solid rgba(255, 59, 92, 0.35)",
+            color: "var(--text-primary)",
+            fontSize: 13,
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <AlertTriangle style={{ width: 16, height: 16, color: "var(--accent-red)", flexShrink: 0 }} />
+            <span>Unable to load events: {error}</span>
+          </div>
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <button
+              className="btn btn-secondary btn-sm"
+              onClick={() => { setLoading(true); reload(); }}
+              style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
+            >
+              <RefreshCw style={{ width: 13, height: 13 }} /> Retry
+            </button>
+            {/auth|token|login/i.test(error) && (
+              <Link href="/login" className="btn btn-primary btn-sm">Sign in</Link>
+            )}
+          </div>
+        </div>
+      )}
+
       <div className="data-table-wrapper">
         <table className="data-table">
           <thead>
@@ -112,7 +159,11 @@ export default function EventsPage() {
               [...Array(10)].map((_, i) => <tr key={i}><td colSpan={9}><div className="loading-shimmer" /></td></tr>)
             ) : filtered.length === 0 ? (
               <tr><td colSpan={9} style={{ textAlign: "center", padding: 40, color: "var(--text-muted)" }}>
-                {search || riskFilter ? "No events match your filters" : "No events recorded yet"}
+                {error
+                  ? "Events could not be loaded. Click Retry above or sign in again."
+                  : search || riskFilter
+                  ? "No events match your filters"
+                  : "No events recorded yet"}
               </td></tr>
             ) : filtered.map(e => (
               <tr key={e.event_id}>

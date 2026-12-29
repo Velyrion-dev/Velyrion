@@ -5,12 +5,90 @@ function getToken(): string | null {
   return localStorage.getItem("velyrion_access_token");
 }
 
-let isRefreshing = false;
-let refreshSubscribers: ((token: string) => void)[] = [];
+export type RefreshResult =
+  | { status: "refreshed"; accessToken: string; user?: unknown }
+  | { status: "invalid" }
+  | { status: "transient_error" };
 
-function onRefreshed(token: string) {
-  refreshSubscribers.forEach(cb => cb(token));
-  refreshSubscribers = [];
+let activeRefreshPromise: Promise<RefreshResult> | null = null;
+
+async function performTokenRefresh(tokenAtStart: string): Promise<RefreshResult> {
+  // Another tab or caller may already have rotated tokens while we waited for the lock.
+  const latestRefresh = localStorage.getItem("velyrion_refresh_token");
+  const latestAccess = localStorage.getItem("velyrion_access_token");
+  if (!latestRefresh) return { status: "invalid" };
+  if (latestRefresh !== tokenAtStart && latestAccess) {
+    let parsedUser: unknown;
+    try {
+      const rawUser = localStorage.getItem("velyrion_user");
+      if (rawUser) parsedUser = JSON.parse(rawUser);
+    } catch { /* ignore */ }
+    return { status: "refreshed", accessToken: latestAccess, user: parsedUser };
+  }
+
+  try {
+    const refreshSignal = typeof AbortSignal !== "undefined" && "timeout" in AbortSignal
+      ? AbortSignal.timeout(15000)
+      : undefined;
+    const refreshRes = await fetch(`${API_BASE}/api/auth/refresh`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ refresh_token: latestRefresh }),
+      signal: refreshSignal,
+    });
+    if (refreshRes.ok) {
+      const data = await refreshRes.json();
+      localStorage.setItem("velyrion_access_token", data.access_token);
+      localStorage.setItem("velyrion_refresh_token", data.refresh_token);
+      if (data.user) localStorage.setItem("velyrion_user", JSON.stringify(data.user));
+      return { status: "refreshed", accessToken: data.access_token, user: data.user };
+    }
+    if (refreshRes.status === 401 || refreshRes.status === 403) {
+      // Re-check once in case a concurrent tab rotated right before our request hit the DB.
+      const afterRefresh = localStorage.getItem("velyrion_refresh_token");
+      const afterAccess = localStorage.getItem("velyrion_access_token");
+      if (afterRefresh && afterRefresh !== latestRefresh && afterAccess) {
+        let parsedUser: unknown;
+        try {
+          const rawUser = localStorage.getItem("velyrion_user");
+          if (rawUser) parsedUser = JSON.parse(rawUser);
+        } catch { /* ignore */ }
+        return { status: "refreshed", accessToken: afterAccess, user: parsedUser };
+      }
+      return { status: "invalid" };
+    }
+    return { status: "transient_error" };
+  } catch {
+    return { status: "transient_error" };
+  }
+}
+
+/**
+ * Single-flight, cross-tab safe token refresh shared by API requests and AuthProvider.
+ * Never wipes localStorage on transient network/5xx errors.
+ */
+export function refreshSessionTokens(): Promise<RefreshResult> {
+  if (typeof window === "undefined") {
+    return Promise.resolve({ status: "transient_error" });
+  }
+  const tokenAtStart = localStorage.getItem("velyrion_refresh_token");
+  if (!tokenAtStart) {
+    return Promise.resolve({ status: "invalid" });
+  }
+  if (activeRefreshPromise) return activeRefreshPromise;
+
+  const run = async (): Promise<RefreshResult> => {
+    const locks = typeof navigator !== "undefined" ? (navigator as Navigator & { locks?: LockManager }).locks : undefined;
+    if (locks?.request) {
+      return locks.request("velyrion_auth_refresh", () => performTokenRefresh(tokenAtStart));
+    }
+    return performTokenRefresh(tokenAtStart);
+  };
+
+  activeRefreshPromise = run().finally(() => {
+    activeRefreshPromise = null;
+  });
+  return activeRefreshPromise;
 }
 
 async function fetchAPI<T>(path: string, options?: RequestInit, isRetry = false): Promise<T> {
@@ -31,43 +109,12 @@ async function fetchAPI<T>(path: string, options?: RequestInit, isRetry = false)
 
   if (!res.ok) {
     if (res.status === 401 && !isRetry && typeof window !== "undefined") {
-      const refreshToken = localStorage.getItem("velyrion_refresh_token");
-      if (refreshToken) {
-        if (!isRefreshing) {
-          isRefreshing = true;
-          try {
-            const refreshSignal = typeof AbortSignal !== "undefined" && "timeout" in AbortSignal
-              ? AbortSignal.timeout(15000)
-              : undefined;
-            const refreshRes = await fetch(`${API_BASE}/api/auth/refresh`, {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ refresh_token: refreshToken }),
-              signal: refreshSignal,
-            });
-            if (refreshRes.ok) {
-              const data = await refreshRes.json();
-              localStorage.setItem("velyrion_access_token", data.access_token);
-              localStorage.setItem("velyrion_refresh_token", data.refresh_token);
-              if (data.user) localStorage.setItem("velyrion_user", JSON.stringify(data.user));
-              isRefreshing = false;
-              onRefreshed(data.access_token);
-              return fetchAPI<T>(path, options, true);
-            }
-          } catch {
-            // refresh failed
-          }
-          isRefreshing = false;
-        } else {
-          return new Promise<T>((resolve, reject) => {
-            refreshSubscribers.push(() => {
-              fetchAPI<T>(path, options, true).then(resolve).catch(reject);
-            });
-          });
-        }
+      const refreshResult = await refreshSessionTokens();
+      if (refreshResult.status === "refreshed") {
+        return fetchAPI<T>(path, options, true);
       }
     }
-    const err = await res.json().catch(() => ({ detail: res.statusText }));
+    const err = await res.json().catch(() => ({ detail: res.statusText || `HTTP ${res.status}` }));
     throw new Error(err.detail || "API Error");
   }
   return res.json();
