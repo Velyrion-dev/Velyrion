@@ -4,9 +4,10 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func
 from database import get_db
-from models import AgentFlow, InterAgentPolicy, Agent, User
+from models import AgentFlow, InterAgentPolicy, Agent, User, Violation, RiskLevel
 from pydantic import BaseModel
 from auth import get_current_user
+from engines.security_firewall import redact_sensitive_data, scan_prompt_and_tool_injection
 from routers.user_scope import get_user_agent_ids, get_user_org_id, require_operator_access
 
 router = APIRouter(prefix="/api/multi-agent", tags=["multi-agent"])
@@ -16,6 +17,7 @@ class FlowCreate(BaseModel):
     from_agent_id: str
     to_agent_id: str
     action: str
+    payload: str = ""
     status: str = "governed"
 
 
@@ -59,13 +61,43 @@ async def create_flow(data: FlowCreate, user: User = Depends(require_operator_ac
     agent_ids = await get_user_agent_ids(user, db)
     if data.from_agent_id not in agent_ids and data.to_agent_id not in agent_ids:
         raise HTTPException(404, "Referenced agent not found in your scope")
+
+    clean_action, action_tags = redact_sensitive_data(data.action)
+    clean_payload, payload_tags = redact_sensitive_data(data.payload)
+    redacted_fields = sorted(set(action_tags + payload_tags))
+
+    findings = (
+        scan_prompt_and_tool_injection(data.action, source="inter_agent:action")
+        + scan_prompt_and_tool_injection(data.payload, source="inter_agent:payload")
+    )
+    effective_status = "blocked" if findings else data.status
+
+    if findings:
+        target_agent_id = data.from_agent_id if data.from_agent_id in agent_ids else data.to_agent_id
+        for item in findings:
+            sev = RiskLevel.CRITICAL if item["severity"] == "CRITICAL" else RiskLevel.HIGH
+            db.add(Violation(
+                agent_id=target_agent_id,
+                violation_type=f"INTER_AGENT_{item['type']}"[:64],
+                description=f"[Inter-Agent Firewall:{item['source']}] {item['detail']}",
+                severity=sev,
+                action_taken="BLOCKED",
+            ))
+
     flow = AgentFlow(
-        from_agent_id=data.from_agent_id, to_agent_id=data.to_agent_id,
-        action=data.action, status=data.status,
+        from_agent_id=data.from_agent_id,
+        to_agent_id=data.to_agent_id,
+        action=clean_action if not clean_payload else f"{clean_action} | payload={clean_payload[:200]}",
+        status=effective_status,
     )
     db.add(flow)
     await db.commit()
-    return {"flow_id": flow.flow_id, "status": flow.status}
+    return {
+        "flow_id": flow.flow_id,
+        "status": flow.status,
+        "redacted_fields": redacted_fields,
+        "firewall_findings": findings,
+    }
 
 
 @router.get("/flows/stats")

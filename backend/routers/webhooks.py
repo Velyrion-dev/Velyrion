@@ -2,10 +2,6 @@
 
 import asyncio
 import logging
-import ipaddress
-from urllib.parse import urlparse
-import socket
-import httpx
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
@@ -13,6 +9,7 @@ from database import get_db, async_session
 from models import Alert, User, WebhookEndpoint
 from pydantic import BaseModel
 from auth import get_current_user
+from engines.url_guard import validate_outbound_url, safe_post
 from routers.user_scope import (
     get_user_org_id,
     get_user_agent_ids,
@@ -25,42 +22,9 @@ logger = logging.getLogger("velyrion.webhooks")
 router = APIRouter(prefix="/api/webhooks", tags=["webhooks"])
 
 
-# ── SSRF Protection ──────────────────────────────────────────────────────
-
-_BLOCKED_NETWORKS = [
-    ipaddress.ip_network("10.0.0.0/8"),
-    ipaddress.ip_network("172.16.0.0/12"),
-    ipaddress.ip_network("192.168.0.0/16"),
-    ipaddress.ip_network("169.254.0.0/16"),  # AWS metadata
-    ipaddress.ip_network("127.0.0.0/8"),
-    ipaddress.ip_network("0.0.0.0/8"),
-    ipaddress.ip_network("::1/128"),
-    ipaddress.ip_network("fc00::/7"),
-    ipaddress.ip_network("fe80::/10"),
-]
-
-
 def _validate_webhook_url(url: str) -> None:
     """Validate webhook URL to prevent SSRF attacks."""
-    parsed = urlparse(url)
-    if parsed.scheme not in ("https", "http"):
-        raise HTTPException(400, "Webhook URL must use http or https")
-    if not parsed.hostname:
-        raise HTTPException(400, "Invalid webhook URL")
-
-    try:
-        resolved = socket.getaddrinfo(parsed.hostname, None)
-        for _, _, _, _, addr in resolved:
-            ip = ipaddress.ip_address(addr[0])
-            for network in _BLOCKED_NETWORKS:
-                if ip in network:
-                    raise HTTPException(400, "Webhook URL points to blocked private network")
-    except socket.gaierror:
-        raise HTTPException(400, "Cannot resolve webhook URL hostname")
-    except HTTPException:
-        raise
-    except Exception:
-        raise HTTPException(400, "Invalid webhook URL")
+    validate_outbound_url(url, label="Webhook URL")
 
 
 class WebhookConfig(BaseModel):
@@ -233,12 +197,14 @@ async def test_webhook(
     )
 
     try:
-        async with httpx.AsyncClient(timeout=10) as client:
-            r = await client.post(
-                wh.url,
-                json=test_payload,
-                headers=wh.headers or {},
-            )
+        import httpx
+        r = await safe_post(
+            wh.url,
+            json=test_payload,
+            headers=wh.headers or {},
+            timeout=10,
+            label="Webhook URL",
+        )
         success = 200 <= r.status_code < 300
         if success:
             wh.deliveries += 1
@@ -254,6 +220,10 @@ async def test_webhook(
         wh.failures += 1
         await db.commit()
         return WebhookTestResult(success=False, message="Webhook timed out (10s)")
+    except HTTPException as e:
+        wh.failures += 1
+        await db.commit()
+        return WebhookTestResult(success=False, message=f"Blocked by SSRF guard: {e.detail}")
     except Exception as e:
         wh.failures += 1
         await db.commit()
@@ -325,12 +295,13 @@ async def _send_webhook(
     )
 
     try:
-        async with httpx.AsyncClient(timeout=10) as client:
-            r = await client.post(
-                wh.url,
-                json=payload,
-                headers=wh.headers or {},
-            )
+        r = await safe_post(
+            wh.url,
+            json=payload,
+            headers=wh.headers or {},
+            timeout=10,
+            label="Webhook URL",
+        )
         if 200 <= r.status_code < 300:
             logger.info(f"Webhook '{wh.name}' delivered: {event_type} [{severity}]")
             return True

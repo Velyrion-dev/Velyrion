@@ -61,7 +61,7 @@ async def resolve_sdk_org_id(request: Request, db: AsyncSession) -> str | None:
     key_hash = hash_api_key(raw_key)
     result = await db.execute(select(ApiKey).where(ApiKey.key_hash == key_hash))
     record = result.scalar_one_or_none()
-    if not record or not record.active:
+    if not record or not record.active or not secrets.compare_digest(record.key_hash, key_hash):
         raise HTTPException(status_code=401, detail="Invalid or revoked API key")
 
     record.last_used_at = datetime.utcnow()
