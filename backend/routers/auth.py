@@ -4,7 +4,7 @@ import logging
 import uuid
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from pydantic import BaseModel, EmailStr
@@ -13,7 +13,7 @@ import httpx
 from database import get_db
 from models import User, RefreshToken, UserRole, Organization, OrgMembership, OrgRole
 from auth import (
-    hash_password, verify_password,
+    hash_password, verify_password, verify_password_constant_time,
     create_access_token, create_refresh_token, decode_token,
     get_current_user, GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET,
 )
@@ -182,10 +182,9 @@ async def login(req: LoginRequest, db: AsyncSession = Depends(get_db)):
     result = await db.execute(select(User).where(User.email == req.email.lower()))
     user = result.scalar_one_or_none()
 
-    if not user or not user.password_hash:
-        raise HTTPException(401, "Invalid email or password")
-
-    if not verify_password(req.password, user.password_hash):
+    # Always run bcrypt even when user/password_hash is absent to eliminate email-enumeration timing leaks.
+    password_ok = verify_password_constant_time(req.password, user.password_hash if user else None)
+    if not user or not user.password_hash or not password_ok:
         raise HTTPException(401, "Invalid email or password")
 
     # Update last login
@@ -402,9 +401,12 @@ async def update_profile(
 # ── Forgot Password ─────────────────────────────────────────────────────────
 
 @router.post("/forgot-password")
-async def forgot_password(req: ForgotPasswordRequest, db: AsyncSession = Depends(get_db)):
-    """Generate password reset token and dispatch email if SMTP is configured."""
-    import asyncio
+async def forgot_password(
+    req: ForgotPasswordRequest,
+    background_tasks: BackgroundTasks,
+    db: AsyncSession = Depends(get_db),
+):
+    """Generate a 15-minute password reset token and dispatch email asynchronously to prevent timing enumeration."""
     import os
     result = await db.execute(select(User).where(User.email == req.email.lower()))
     user = result.scalar_one_or_none()
@@ -413,17 +415,17 @@ async def forgot_password(req: ForgotPasswordRequest, db: AsyncSession = Depends
         from auth import create_access_token
         from engines.alert_engine import send_smtp_email_sync
 
-        reset_token = create_access_token(user.user_id, user.email, "reset", user.name)
+        reset_token = create_access_token(user.user_id, user.email, "reset", user.name, expires_minutes=15)
         frontend_url = os.getenv("FRONTEND_URL", "https://velyrion.com").rstrip("/")
         reset_link = f"{frontend_url}/reset-password?token={reset_token}"
 
-        sent = await asyncio.to_thread(
+        background_tasks.add_task(
             send_smtp_email_sync,
             user.email,
             "Reset your VELYRION password",
             f"Hello {user.name},\n\nUse the link below within 15 minutes to reset your password:\n{reset_link}\n\nIf you did not request this, you can safely ignore this email.",
         )
-        logger.info(f"Password reset token generated for {user.email} (email_sent={sent})")
+        logger.info(f"Password reset token queued for {user.email}")
 
     return {"message": "If that email exists, a reset link has been sent."}
 
