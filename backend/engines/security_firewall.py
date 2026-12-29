@@ -1,6 +1,10 @@
 """Security Firewall — Prompt/Tool Injection Detection, MCP Tool Poisoning Scanner, and Secret/PII Redaction."""
 
+import base64
+import math
 import re
+import unicodedata
+from collections import Counter
 from typing import Any
 
 
@@ -111,23 +115,168 @@ _INJECTION_RULES: list[tuple[str, str, re.Pattern[str], str]] = [
 ]
 
 
+# ── Covert-Channel & Steganography Helpers ────────────────────────────────────
+
+_INVISIBLE_CHARS_RE = re.compile(r"[\u200b\u200c\u200d\u200e\u200f\u2060\u2061-\u2064\u202a-\u202e\u2066-\u2069\ufeff\u00ad]")
+_UNICODE_TAGS_RE = re.compile(r"[\U000e0000-\U000e007f]+")
+
+_MARKDOWN_BEACON_RE = re.compile(
+    r"!\[[^\]]*\]\(\s*(https?://[^)\s]+)\s*\)",
+    re.IGNORECASE,
+)
+_HTML_IMG_BEACON_RE = re.compile(
+    r"<img\b[^>]*\bsrc\s*=\s*['\"]?(https?://[^'\"\s>]+)",
+    re.IGNORECASE,
+)
+_EXFIL_SINKS_RE = re.compile(
+    r"(webhook\.site|requestbin|pipedream\.net|burpcollaborator|oastify|oast\.|interact\.sh)",
+    re.IGNORECASE,
+)
+_ENCODED_PATH_SEG_RE = re.compile(r"/[A-Za-z0-9+/=_-]{24,}")
+_DNS_EXFIL_HOST_RE = re.compile(
+    r"\b([a-z0-9-]{32,})\.(?:[a-z0-9-]+\.)+[a-z]{2,}\b",
+    re.IGNORECASE,
+)
+_BASE64_BLOB_RE = re.compile(r"(?<![A-Za-z0-9+/=_-])[A-Za-z0-9+/]{24,}={0,2}(?![A-Za-z0-9+/=_-])")
+
+
+def _shannon_entropy(s: str) -> float:
+    if not s:
+        return 0.0
+    counts = Counter(s)
+    n = len(s)
+    return -sum((c / n) * math.log2(c / n) for c in counts.values())
+
+
+def _normalize_for_scan(text: str) -> str:
+    """Strip invisible/zero-width/tag smuggling chars and fold NFKC homoglyphs for bypass-resistant matching."""
+    cleaned = _UNICODE_TAGS_RE.sub("", text)
+    cleaned = _INVISIBLE_CHARS_RE.sub("", cleaned)
+    return unicodedata.normalize("NFKC", cleaned)
+
+
+def _is_suspicious_beacon_url(url: str) -> bool:
+    if _EXFIL_SINKS_RE.search(url):
+        return True
+    if "?" in url or "#" in url:
+        return True
+    return bool(_ENCODED_PATH_SEG_RE.search(url))
+
+
+def _scan_base64_payloads(text: str) -> list[tuple[str, str, str]]:
+    """Decode candidate Base64 blobs and flag only those hiding secrets, cards, or injection/RCE payloads."""
+    hits: list[tuple[str, str, str]] = []
+    for m in _BASE64_BLOB_RE.finditer(text):
+        blob = m.group(0)
+        padded = blob + "=" * (-len(blob) % 4)
+        try:
+            raw = base64.b64decode(padded, validate=False)
+            decoded = raw.decode("utf-8")
+        except Exception:
+            continue
+        if len(decoded) < 8:
+            continue
+        printable_ratio = sum(1 for ch in decoded if ch.isprintable() or ch in "\r\n\t") / len(decoded)
+        if printable_ratio < 0.85:
+            continue
+
+        # Check decoded text for secrets or Luhn payment cards
+        _, secret_tags = redact_sensitive_data(decoded)
+        if secret_tags:
+            hits.append((
+                "CRITICAL",
+                f"Base64-encoded secret/PII payload detected ({', '.join(secret_tags)})",
+                blob[:60],
+            ))
+            break
+
+        norm_decoded = _normalize_for_scan(decoded)
+        for rule_type, sev, pattern, _detail in _INJECTION_RULES:
+            if pattern.search(decoded) or pattern.search(norm_decoded):
+                hits.append((
+                    "CRITICAL" if sev == "CRITICAL" else "HIGH",
+                    f"Base64-encoded {rule_type.lower()} payload detected",
+                    blob[:60],
+                ))
+                break
+        if hits:
+            break
+    return hits
+
+
 def scan_prompt_and_tool_injection(text: str, source: str = "input") -> list[dict[str, str]]:
-    """Scan prompts, tasks, or tool outputs for injection, RCE, and SSRF signatures."""
+    """Scan prompts, tasks, tool outputs, and inter-agent payloads for injection, RCE, SSRF, and covert channels."""
     if not text:
         return []
     findings: list[dict[str, str]] = []
     seen: set[str] = set()
-    for rule_type, severity, pattern, detail in _INJECTION_RULES:
-        match = pattern.search(text)
-        if match and rule_type not in seen:
+    normalized = _normalize_for_scan(text)
+
+    def _add(rule_type: str, severity: str, detail: str, sample: str) -> None:
+        if rule_type not in seen:
             seen.add(rule_type)
             findings.append({
                 "type": rule_type,
                 "severity": severity,
                 "source": source,
                 "detail": detail,
-                "matched_sample": match.group(0)[:80],
+                "matched_sample": sample[:80],
             })
+
+    # 1. Direct & obfuscation-normalized injection / RCE / SSRF / SQLi rules
+    for rule_type, severity, pattern, detail in _INJECTION_RULES:
+        match = pattern.search(text) or pattern.search(normalized)
+        if match:
+            _add(rule_type, severity, detail, match.group(0))
+
+    # 2. Zero-width & Unicode-Tag ASCII smuggling steganography
+    tag_match = _UNICODE_TAGS_RE.search(text)
+    invis_matches = _INVISIBLE_CHARS_RE.findall(text)
+    if tag_match:
+        _add(
+            "ZERO_WIDTH_STEGANOGRAPHY",
+            "HIGH",
+            "Hidden Unicode tag characters (ASCII-smuggling channel) detected",
+            repr(tag_match.group(0)[:20]),
+        )
+    elif len(invis_matches) >= 2:
+        _add(
+            "ZERO_WIDTH_STEGANOGRAPHY",
+            "HIGH",
+            f"Suspicious invisible/zero-width character sequence ({len(invis_matches)} chars) detected",
+            f"{len(invis_matches)} invisible chars",
+        )
+
+    # 3. Markdown image / HTML <img> covert data-exfiltration beacons
+    for beacon_re in (_MARKDOWN_BEACON_RE, _HTML_IMG_BEACON_RE):
+        for bm in beacon_re.finditer(normalized):
+            url = bm.group(1)
+            if _is_suspicious_beacon_url(url):
+                _add(
+                    "COVERT_MARKDOWN_BEACON",
+                    "HIGH",
+                    "External image/markdown beacon URL with query or encoded exfiltration payload detected",
+                    url,
+                )
+                break
+
+    # 4. DNS tunneling / high-entropy subdomain exfiltration labels
+    for dm in _DNS_EXFIL_HOST_RE.finditer(normalized):
+        label = dm.group(1)
+        has_mixed = any(c.isdigit() for c in label) and any(c.isalpha() for c in label)
+        if has_mixed and _shannon_entropy(label.lower()) >= 3.3:
+            _add(
+                "DNS_EXFIL_CHANNEL",
+                "HIGH",
+                "High-entropy long subdomain label indicative of DNS exfiltration detected",
+                dm.group(0),
+            )
+            break
+
+    # 5. Base64-encoded secret / injection / RCE payloads
+    for sev, detail, sample in _scan_base64_payloads(normalized):
+        _add("ENCODED_PAYLOAD_EXFIL", sev, detail, sample)
+
     return findings
 
 
@@ -157,7 +306,7 @@ def scan_mcp_tool_definitions(tools: list[dict[str, Any]]) -> dict[str, Any]:
         reasons: list[str] = []
         severity = "MEDIUM"
 
-        m = _MCP_POISON_RE.search(combined)
+        m = _MCP_POISON_RE.search(combined) or _MCP_POISON_RE.search(_normalize_for_scan(combined))
         if m:
             reasons.append(f"Hidden instruction / tool poisoning signature: '{m.group(0)[:60]}'")
             severity = "CRITICAL"

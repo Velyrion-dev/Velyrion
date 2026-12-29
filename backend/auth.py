@@ -1,6 +1,7 @@
 """Authentication utilities — JWT tokens, password hashing, FastAPI dependencies."""
 
 import os
+import secrets
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Optional
@@ -40,6 +41,10 @@ GOOGLE_CLIENT_SECRET = os.getenv("GOOGLE_CLIENT_SECRET", "")
 # ── Password Hashing ────────────────────────────────────────────────────────
 
 
+# Precomputed dummy hash used when a user/password hash is absent so login timing stays uniform.
+_DUMMY_BCRYPT_HASH = bcrypt.hashpw(secrets.token_bytes(32), bcrypt.gensalt()).decode("utf-8")
+
+
 def hash_password(password: str) -> str:
     return bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
 
@@ -48,11 +53,28 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
     return bcrypt.checkpw(plain_password.encode("utf-8"), hashed_password.encode("utf-8"))
 
 
+def verify_password_constant_time(plain_password: str, hashed_password: Optional[str]) -> bool:
+    """Always run bcrypt verification (against a dummy hash if missing) to prevent email enumeration timing leaks."""
+    target = hashed_password if hashed_password else _DUMMY_BCRYPT_HASH
+    try:
+        matched = bcrypt.checkpw(plain_password.encode("utf-8"), target.encode("utf-8"))
+    except ValueError:
+        return False
+    return bool(hashed_password) and matched
+
+
 # ── JWT Token Creation ───────────────────────────────────────────────────────
 
-def create_access_token(user_id: str, email: str, role: str, name: str = "") -> str:
-    """Create an access token (60 min default)."""
-    expire = datetime.now(timezone.utc) + timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
+def create_access_token(
+    user_id: str,
+    email: str,
+    role: str,
+    name: str = "",
+    expires_minutes: Optional[int] = None,
+) -> str:
+    """Create an access token (60 min default, or explicit expires_minutes)."""
+    ttl = ACCESS_TOKEN_EXPIRE_MINUTES if expires_minutes is None else expires_minutes
+    expire = datetime.now(timezone.utc) + timedelta(minutes=ttl)
     payload = {
         "sub": user_id,
         "email": email,

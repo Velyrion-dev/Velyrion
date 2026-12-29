@@ -1,7 +1,6 @@
 """MCP Security Gateway — Server Registry, Tool Poisoning Scanner, and JSON-RPC 2.0 Proxy."""
 
 import json
-import httpx
 from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
@@ -26,6 +25,7 @@ from engines.security_firewall import (
 )
 from engines.alert_engine import dispatch_alert
 from engines.crypto_receipts import sign_decision_receipt
+from engines.url_guard import validate_endpoint_descriptor, safe_post
 
 router = APIRouter(prefix="/api/mcp", tags=["mcp-gateway"])
 
@@ -80,11 +80,13 @@ async def register_mcp_server(
     db: AsyncSession = Depends(get_db),
 ):
     org_id = await get_user_org_id(user, db)
+    endpoint_url = req.endpoint_url.strip()
+    validate_endpoint_descriptor(endpoint_url, label="MCP endpoint URL")
     srv = McpServer(
         org_id=org_id,
         created_by=user.user_id,
         name=req.name.strip(),
-        endpoint_url=req.endpoint_url.strip(),
+        endpoint_url=endpoint_url,
         transport=req.transport.strip() or "http-jsonrpc",
         allowed_tools=req.allowed_tools,
     )
@@ -353,12 +355,14 @@ async def mcp_jsonrpc_gateway(
 
     upstream_result: Any = {"status": "authorized_for_dispatch", "tool": tool_name}
     if req.forward and srv and srv.endpoint_url.startswith(("http://", "https://")):
-        async with httpx.AsyncClient(timeout=10) as client:
-            resp = await client.post(
-                srv.endpoint_url,
-                json={"jsonrpc": "2.0", "id": req.id, "method": "tools/call", "params": {"name": tool_name, "arguments": arguments}},
-            )
-            upstream_result = resp.json()
+        # Strict SSRF check + DNS-pinned IP + redirects disabled before live upstream dispatch
+        resp = await safe_post(
+            srv.endpoint_url,
+            json={"jsonrpc": "2.0", "id": req.id, "method": "tools/call", "params": {"name": tool_name, "arguments": arguments}},
+            timeout=10,
+            label="MCP endpoint URL",
+        )
+        upstream_result = resp.json()
 
     audit = AuditLog(
         agent_id=agent.agent_id,
