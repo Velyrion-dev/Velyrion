@@ -1,5 +1,6 @@
 """Authentication utilities — JWT tokens, password hashing, FastAPI dependencies."""
 
+import hmac
 import os
 import secrets
 import uuid
@@ -132,12 +133,43 @@ async def load_user_with_membership(user_id: str, db: AsyncSession) -> Optional[
     return user
 
 
+ACCESS_COOKIE_NAME = "velyrion_access"
+REFRESH_COOKIE_NAME = "velyrion_refresh"
+CSRF_COOKIE_NAME = "velyrion_csrf"
+_CSRF_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+
 _SUSPENDED_ORG_EXEMPT_PATHS = frozenset({
     "/api/auth/me",
     "/api/auth/logout",
+    "/api/auth/send-verification",
+    "/api/auth/verify-email",
     "/api/org/my-orgs",
     "/api/org/switch",
 })
+
+
+def extract_access_token(request: Request) -> tuple[Optional[str], bool]:
+    """Return (raw_jwt, via_cookie) checking Bearer header first, then HttpOnly cookie."""
+    auth_hdr = request.headers.get("authorization", "").strip()
+    if auth_hdr.lower().startswith("bearer "):
+        tok = auth_hdr[7:].strip()
+        if tok and not tok.startswith("vlr_sk_"):
+            return tok, False
+    cookie_tok = request.cookies.get(ACCESS_COOKIE_NAME)
+    if cookie_tok:
+        return cookie_tok, True
+    return None, False
+
+
+def enforce_csrf_if_cookie(request: Request, via_cookie: bool) -> None:
+    if via_cookie and request.method.upper() in _CSRF_METHODS:
+        csrf_cookie = request.cookies.get(CSRF_COOKIE_NAME, "")
+        csrf_header = request.headers.get("x-csrf-token", "")
+        if not csrf_cookie or not csrf_header or not hmac.compare_digest(csrf_cookie, csrf_header):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="CSRF validation failed. Missing or invalid X-CSRF-Token header.",
+            )
 
 
 async def assert_org_active(org_id: Optional[str], db: AsyncSession) -> None:
@@ -174,18 +206,26 @@ async def get_current_user(
     db: AsyncSession = Depends(get_db),
 ) -> User:
     """
-    FastAPI dependency: extract and validate the JWT Bearer token.
+    FastAPI dependency: extract and validate JWT from Bearer header (SDK/API)
+    or HttpOnly cookie (browser sessions, enforcing CSRF double-submit on mutations).
     Returns the User object (with active OrgMembership prefetched), or raises 401/403.
     """
-    if not credentials:
+    if credentials and credentials.credentials:
+        raw_token, via_cookie = credentials.credentials, False
+    else:
+        raw_token, via_cookie = extract_access_token(request)
+
+    if not raw_token:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Not authenticated. Provide a Bearer token.",
+            detail="Not authenticated. Provide a Bearer token or session cookie.",
             headers={"WWW-Authenticate": "Bearer"},
         )
 
+    enforce_csrf_if_cookie(request, via_cookie)
+
     try:
-        payload = decode_token(credentials.credentials)
+        payload = decode_token(raw_token)
         if payload.get("type") != "access":
             raise HTTPException(status_code=401, detail="Invalid token type")
 

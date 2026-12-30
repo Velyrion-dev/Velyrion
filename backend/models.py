@@ -3,7 +3,7 @@
 import uuid
 from datetime import datetime, timezone
 from sqlalchemy import (
-    String, Text, Float, Integer, Boolean, DateTime, JSON, Enum as SAEnum
+    String, Text, Float, Integer, Boolean, DateTime, JSON, Enum as SAEnum, UniqueConstraint
 )
 from sqlalchemy.orm import Mapped, mapped_column
 from database import Base
@@ -91,6 +91,9 @@ class User(Base):
     is_suspended: Mapped[bool] = mapped_column(Boolean, default=False)
     suspended_at: Mapped[datetime] = mapped_column(DateTime, nullable=True)
     suspended_reason: Mapped[str] = mapped_column(String(255), default="")
+    mfa_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    mfa_secret_encrypted: Mapped[str] = mapped_column(String(512), nullable=True)
+    mfa_backup_codes: Mapped[list] = mapped_column(JSON, default=list)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
     last_login: Mapped[datetime] = mapped_column(DateTime, nullable=True)
 
@@ -246,8 +249,12 @@ class Agent(Base):
 
 class AuditLog(Base):
     __tablename__ = "audit_logs"
+    __table_args__ = (
+        UniqueConstraint("agent_id", "idempotency_key", name="uq_audit_agent_idem"),
+    )
 
     event_id: Mapped[str] = mapped_column(String(64), primary_key=True, default=_uuid)
+    idempotency_key: Mapped[str] = mapped_column(String(128), nullable=True, index=True)
     timestamp: Mapped[datetime] = mapped_column(DateTime, default=_now)
     agent_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     agent_name: Mapped[str] = mapped_column(String(255), nullable=False)
@@ -554,6 +561,8 @@ class ApiKey(Base):
     name: Mapped[str] = mapped_column(String(128), nullable=False)
     key_prefix: Mapped[str] = mapped_column(String(24), nullable=False)
     key_hash: Mapped[str] = mapped_column(String(128), unique=True, nullable=False, index=True)
+    scopes: Mapped[list] = mapped_column(JSON, default=lambda: ["*"])
+    expires_at: Mapped[datetime] = mapped_column(DateTime, nullable=True)
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     last_used_at: Mapped[datetime] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)

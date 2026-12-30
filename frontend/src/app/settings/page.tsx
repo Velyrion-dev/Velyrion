@@ -3,7 +3,7 @@ import React, { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
 import { useAuth, usePermissions } from "@/lib/auth";
 import { getInitials } from "@/lib/format";
-import { orgApi, OrgMember, apiKeysApi, ApiKeyItem, authProfileApi, workloadApi, WorkloadProviderItem } from "@/lib/api";
+import { orgApi, OrgMember, apiKeysApi, ApiKeyItem, authProfileApi, mfaApi, workloadApi, WorkloadProviderItem } from "@/lib/api";
 import { useToast } from "@/components/ToastProvider";
 import {
   Settings,
@@ -46,12 +46,12 @@ export default function SettingsPage() {
   const displayRole = user?.org?.role || role;
   const { toast } = useToast();
 
-  const [activeTab, setActiveTab] = useState<"general" | "api" | "notifications" | "team">("general");
+  const [activeTab, setActiveTab] = useState<"general" | "security" | "api" | "notifications" | "team">("general");
 
   useEffect(() => {
     if (typeof window === "undefined") return;
     const t = new URLSearchParams(window.location.search).get("tab");
-    if (t === "api" || t === "notifications" || t === "team" || t === "general") {
+    if (t === "api" || t === "security" || t === "notifications" || t === "team" || t === "general") {
       setActiveTab(t);
     }
   }, []);
@@ -68,8 +68,18 @@ export default function SettingsPage() {
   const [apiKeys, setApiKeys] = useState<ApiKeyItem[]>([]);
   const [loadingKeys, setLoadingKeys] = useState(false);
   const [newKeyName, setNewKeyName] = useState("");
+  const [newKeyScopes, setNewKeyScopes] = useState<string[]>(["*"]);
+  const [newKeyExpiryDays, setNewKeyExpiryDays] = useState<string>("");
   const [creatingKey, setCreatingKey] = useState(false);
   const [revealedSecret, setRevealedSecret] = useState<string | null>(null);
+
+  // MFA / Two-Factor Auth State
+  const [mfaSetupSecret, setMfaSetupSecret] = useState<string | null>(null);
+  const [mfaSetupUri, setMfaSetupUri] = useState<string | null>(null);
+  const [mfaCodeInput, setMfaCodeInput] = useState("");
+  const [mfaBackupCodes, setMfaBackupCodes] = useState<string[]>([]);
+  const [mfaDisablePassword, setMfaDisablePassword] = useState("");
+  const [mfaBusy, setMfaBusy] = useState(false);
 
   // Team Members from Organization
   const [members, setMembers] = useState<OrgMember[]>([]);
@@ -177,9 +187,13 @@ export default function SettingsPage() {
     if (!newKeyName.trim() || creatingKey) return;
     setCreatingKey(true);
     try {
-      const created = await apiKeysApi.create(newKeyName.trim());
+      const expiresNum = newKeyExpiryDays ? Number(newKeyExpiryDays) : undefined;
+      const scopes = newKeyScopes.length > 0 ? newKeyScopes : ["*"];
+      const created = await apiKeysApi.create(newKeyName.trim(), scopes, expiresNum);
       setRevealedSecret(created.secret_key);
       setNewKeyName("");
+      setNewKeyScopes(["*"]);
+      setNewKeyExpiryDays("");
       toast("API key generated. Copy it now — it won't be shown again.", "success");
       await loadApiKeys();
     } catch (err: unknown) {
@@ -187,6 +201,20 @@ export default function SettingsPage() {
     } finally {
       setCreatingKey(false);
     }
+  };
+
+  const toggleScope = (scope: string) => {
+    if (scope === "*") {
+      setNewKeyScopes(["*"]);
+      return;
+    }
+    setNewKeyScopes((prev) => {
+      const withoutStar = prev.filter((s) => s !== "*");
+      const next = withoutStar.includes(scope)
+        ? withoutStar.filter((s) => s !== scope)
+        : [...withoutStar, scope];
+      return next.length > 0 ? next : ["*"];
+    });
   };
 
   const handleRevokeKey = async (keyId: string, keyName: string) => {
@@ -248,6 +276,7 @@ export default function SettingsPage() {
 
   const TABS = [
     { id: "general", label: "General & Profile", icon: Settings },
+    { id: "security", label: "Security & MFA", icon: Shield },
     { id: "api", label: "API Keys & Access", icon: Key },
     { id: "notifications", label: "Notification Routing", icon: Bell },
     { id: "team", label: "Team & Organization", icon: Users },
@@ -436,6 +465,177 @@ export default function SettingsPage() {
             </div>
           )}
 
+          {/* ── 1b. Security & MFA (RFC 6238 TOTP) ── */}
+          {activeTab === "security" && (
+            <div className="set-section">
+              <h2 className="set-section-title">Two-Factor Authentication (TOTP MFA)</h2>
+              <p className="set-desc">
+                Protect your account with a 6-digit authenticator app (Google Authenticator, 1Password, Authy). Secrets are encrypted at rest with Fernet and backup codes are SHA-256 hashed.
+              </p>
+
+              <div className="set-api-card" style={{ marginBottom: 18 }}>
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 10 }}>
+                  <div>
+                    <div className="set-api-name">
+                      Status:{" "}
+                      <span style={{ color: user?.mfa_enabled ? "var(--accent-green)" : "var(--accent-yellow)" }}>
+                        {user?.mfa_enabled ? "Enabled" : "Not Enabled"}
+                      </span>
+                    </div>
+                    <div className="set-api-created">
+                      Email verification: {user?.email_verified ? "Verified" : "Unverified"}
+                    </div>
+                  </div>
+                  {!user?.mfa_enabled && !mfaSetupSecret && (
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      disabled={mfaBusy}
+                      onClick={async () => {
+                        setMfaBusy(true);
+                        try {
+                          const res = await mfaApi.setup();
+                          setMfaSetupSecret(res.secret);
+                          setMfaSetupUri(res.otpauth_uri);
+                          toast("Add the secret to your authenticator app, then verify a 6-digit code.", "success");
+                        } catch (err: unknown) {
+                          toast(err instanceof Error ? err.message : "Failed to start MFA setup", "error");
+                        } finally {
+                          setMfaBusy(false);
+                        }
+                      }}
+                    >
+                      {mfaBusy ? "Starting..." : "Set up Authenticator"}
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {mfaSetupSecret && !user?.mfa_enabled && (
+                <div className="set-api-card" style={{ marginBottom: 18 }}>
+                  <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 8 }}>Step 1 — Add to Authenticator App</div>
+                  <div className="set-api-key-row" style={{ marginBottom: 10 }}>
+                    <code className="set-api-key">{mfaSetupSecret}</code>
+                    <button type="button" className="btn btn-secondary btn-sm" onClick={() => copyValue(mfaSetupSecret, "mfa-secret")}>
+                      {copiedId === "mfa-secret" ? <Check size={12} /> : <Copy size={12} />} Copy Key
+                    </button>
+                  </div>
+                  {mfaSetupUri && (
+                    <div style={{ fontSize: 11.5, color: "var(--text-muted)", wordBreak: "break-all", marginBottom: 14 }}>
+                      URI: <code>{mfaSetupUri}</code>
+                    </div>
+                  )}
+                  <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 8 }}>Step 2 — Verify 6-Digit Code</div>
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      setMfaBusy(true);
+                      try {
+                        const res = await mfaApi.enable(mfaCodeInput);
+                        setMfaBackupCodes(res.backup_codes || []);
+                        setMfaSetupSecret(null);
+                        setMfaSetupUri(null);
+                        setMfaCodeInput("");
+                        await refreshUser();
+                        toast("MFA enabled! Save your backup codes now.", "success");
+                      } catch (err: unknown) {
+                        toast(err instanceof Error ? err.message : "Invalid code", "error");
+                      } finally {
+                        setMfaBusy(false);
+                      }
+                    }}
+                    style={{ display: "flex", gap: 8, flexWrap: "wrap" }}
+                  >
+                    <input
+                      className="set-input"
+                      placeholder="6-digit code"
+                      value={mfaCodeInput}
+                      onChange={(e) => setMfaCodeInput(e.target.value)}
+                      required
+                      style={{ maxWidth: 180 }}
+                    />
+                    <button type="submit" className="btn btn-primary btn-sm" disabled={mfaBusy}>
+                      {mfaBusy ? "Verifying..." : "Enable MFA"}
+                    </button>
+                  </form>
+                </div>
+              )}
+
+              {mfaBackupCodes.length > 0 && (
+                <div
+                  style={{
+                    padding: 16,
+                    marginBottom: 18,
+                    borderRadius: 8,
+                    background: "rgba(16, 185, 129, 0.08)",
+                    border: "1px solid rgba(16, 185, 129, 0.3)",
+                  }}
+                >
+                  <div style={{ fontSize: 12.5, fontWeight: 700, color: "var(--accent-green)", marginBottom: 8 }}>
+                    Save these 8 one-time recovery codes now — they will never be shown again:
+                  </div>
+                  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(120px, 1fr))", gap: 8, marginBottom: 10 }}>
+                    {mfaBackupCodes.map((c) => (
+                      <code key={c} style={{ padding: "4px 8px", borderRadius: 6, background: "var(--bg-primary)", textAlign: "center" }}>{c}</code>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => copyValue(mfaBackupCodes.join("\n"), "mfa-backup")}
+                  >
+                    Copy All Backup Codes
+                  </button>
+                </div>
+              )}
+
+              {user?.mfa_enabled && (
+                <div className="set-api-card">
+                  <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 8 }}>Disable Two-Factor Authentication</div>
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      setMfaBusy(true);
+                      try {
+                        await mfaApi.disable(mfaDisablePassword, mfaCodeInput);
+                        setMfaDisablePassword("");
+                        setMfaCodeInput("");
+                        setMfaBackupCodes([]);
+                        await refreshUser();
+                        toast("MFA disabled", "success");
+                      } catch (err: unknown) {
+                        toast(err instanceof Error ? err.message : "Failed to disable MFA", "error");
+                      } finally {
+                        setMfaBusy(false);
+                      }
+                    }}
+                    style={{ display: "flex", gap: 8, flexWrap: "wrap" }}
+                  >
+                    <input
+                      className="set-input"
+                      type="password"
+                      placeholder="Current password"
+                      value={mfaDisablePassword}
+                      onChange={(e) => setMfaDisablePassword(e.target.value)}
+                      style={{ maxWidth: 200 }}
+                    />
+                    <input
+                      className="set-input"
+                      placeholder="6-digit or backup code"
+                      value={mfaCodeInput}
+                      onChange={(e) => setMfaCodeInput(e.target.value)}
+                      required
+                      style={{ maxWidth: 190 }}
+                    />
+                    <button type="submit" className="btn btn-danger btn-sm" disabled={mfaBusy}>
+                      {mfaBusy ? "Disabling..." : "Disable MFA"}
+                    </button>
+                  </form>
+                </div>
+              )}
+            </div>
+          )}
+
           {/* ── 2. API Keys & Credentials (RBAC PROTECTED) ── */}
           {activeTab === "api" && (
             <div className="set-section">
@@ -493,26 +693,54 @@ export default function SettingsPage() {
                     Create scoped <code>vlr_sk_</code> keys for your organization&apos;s agents and SDK clients. Keys are hashed with SHA-256 and never stored in plaintext.
                   </p>
 
-                  {/* Create Key Form */}
-                  <form onSubmit={handleCreateKey} style={{ display: "flex", gap: 10, marginBottom: 20 }}>
-                    <input
-                      className="set-input"
-                      type="text"
-                      value={newKeyName}
-                      onChange={(e) => setNewKeyName(e.target.value)}
-                      placeholder="e.g. Production LangChain Fleet"
-                      style={{ flex: 1 }}
-                      required
-                    />
-                    <button
-                      type="submit"
-                      className="btn btn-primary"
-                      disabled={creatingKey || !newKeyName.trim()}
-                      style={{ display: "inline-flex", alignItems: "center", gap: 6, flexShrink: 0 }}
-                    >
-                      <Plus style={{ width: 14, height: 14 }} />
-                      {creatingKey ? "Generating..." : "Create API Key"}
-                    </button>
+                  {/* Create Key Form (with least-privilege scopes & expiration) */}
+                  <form onSubmit={handleCreateKey} style={{ display: "flex", flexDirection: "column", gap: 10, marginBottom: 20 }}>
+                    <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+                      <input
+                        className="set-input"
+                        type="text"
+                        value={newKeyName}
+                        onChange={(e) => setNewKeyName(e.target.value)}
+                        placeholder="e.g. Production LangChain Fleet"
+                        style={{ flex: 1, minWidth: 200 }}
+                        required
+                      />
+                      <select
+                        className="set-input"
+                        value={newKeyExpiryDays}
+                        onChange={(e) => setNewKeyExpiryDays(e.target.value)}
+                        style={{ width: 170 }}
+                        aria-label="API key expiration"
+                      >
+                        <option value="">No expiration</option>
+                        <option value="7">Expires in 7 days</option>
+                        <option value="30">Expires in 30 days</option>
+                        <option value="90">Expires in 90 days</option>
+                        <option value="365">Expires in 1 year</option>
+                      </select>
+                      <button
+                        type="submit"
+                        className="btn btn-primary"
+                        disabled={creatingKey || !newKeyName.trim()}
+                        style={{ display: "inline-flex", alignItems: "center", gap: 6, flexShrink: 0 }}
+                      >
+                        <Plus style={{ width: 14, height: 14 }} />
+                        {creatingKey ? "Generating..." : "Create API Key"}
+                      </button>
+                    </div>
+                    <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", fontSize: 12 }}>
+                      <span style={{ color: "var(--text-muted)" }}>Scopes:</span>
+                      {["*", "events:write", "agents:read", "mcp:invoke", "approvals:read"].map((scope) => (
+                        <label key={scope} style={{ display: "inline-flex", alignItems: "center", gap: 4, cursor: "pointer", color: "var(--text-secondary)" }}>
+                          <input
+                            type="checkbox"
+                            checked={newKeyScopes.includes(scope)}
+                            onChange={() => toggleScope(scope)}
+                          />
+                          <code>{scope === "*" ? "full (*)" : scope}</code>
+                        </label>
+                      ))}
+                    </div>
                   </form>
 
                   {/* Newly Created Secret Banner */}
@@ -560,6 +788,14 @@ export default function SettingsPage() {
                             <div className="set-api-created" style={{ fontFamily: "monospace", marginTop: 2 }}>
                               {k.key_prefix} · Created {new Date(k.created_at).toLocaleDateString()}
                               {k.last_used_at ? ` · Last used ${new Date(k.last_used_at).toLocaleDateString()}` : " · Never used"}
+                              {k.expires_at ? ` · Expires ${new Date(k.expires_at).toLocaleDateString()}` : " · No expiry"}
+                            </div>
+                            <div style={{ display: "flex", gap: 4, flexWrap: "wrap", marginTop: 4 }}>
+                              {(k.scopes && k.scopes.length > 0 ? k.scopes : ["*"]).map((sc) => (
+                                <code key={sc} style={{ fontSize: 10.5, padding: "1px 6px", borderRadius: 4, background: "rgba(59,130,246,0.12)", color: "var(--accent-blue)" }}>
+                                  {sc}
+                                </code>
+                              ))}
                             </div>
                           </div>
                           <button

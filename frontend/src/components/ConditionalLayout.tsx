@@ -6,7 +6,8 @@ import PublicShell from "./PublicShell";
 import { ToastProvider } from "./ToastProvider";
 import { useAuth } from "@/lib/auth";
 import { useState, useEffect } from "react";
-import { Menu, X, Ban } from "lucide-react";
+import { Menu, X, Ban, Mail } from "lucide-react";
+import { authProfileApi } from "@/lib/api";
 
 const PUBLIC_PATHS = [
   "/",
@@ -14,6 +15,7 @@ const PUBLIC_PATHS = [
   "/signup",
   "/forgot-password",
   "/reset-password",
+  "/verify-email",
   "/accept-invite",
   "/privacy",
   "/security",
@@ -70,6 +72,7 @@ export default function ConditionalLayout({ children }: { children: React.ReactN
   const router = useRouter();
   const { isAuthenticated, isLoading, user, suspendedNotice, clearSuspension, logout } = useAuth();
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [resendState, setResendState] = useState<string>("");
 
   const isPublic = PUBLIC_PATHS.includes(pathname);
   const isHybrid = HYBRID_PATHS.includes(pathname);
@@ -280,6 +283,46 @@ export default function ConditionalLayout({ children }: { children: React.ReactN
       <div className={sidebarOpen ? "sidebar-overlay active" : "sidebar-overlay"} onClick={() => setSidebarOpen(false)} />
       <Sidebar className={sidebarOpen ? "open" : ""} onClose={() => setSidebarOpen(false)} />
       <main className="main-content">
+        {user && user.email_verified === false && (
+          <div
+            role="status"
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 12,
+              flexWrap: "wrap",
+              padding: "10px 16px",
+              marginBottom: 16,
+              borderRadius: 10,
+              background: "rgba(245, 158, 11, 0.1)",
+              border: "1px solid rgba(245, 158, 11, 0.3)",
+              color: "var(--text-primary)",
+              fontSize: 12.5,
+            }}
+          >
+            <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+              <Mail size={14} style={{ color: "var(--accent-yellow)" }} />
+              {resendState || "Please verify your email address to secure account recovery and notifications."}
+            </span>
+            {!resendState && (
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={async () => {
+                  try {
+                    const res = await authProfileApi.sendVerification();
+                    setResendState(res.message || "Verification email queued.");
+                  } catch (err: unknown) {
+                    setResendState(err instanceof Error ? err.message : "Could not send verification email.");
+                  }
+                }}
+              >
+                Resend Verification
+              </button>
+            )}
+          </div>
+        )}
         {!user?.org &&
           user?.role !== "ADMIN" &&
           !pathname.startsWith("/org") &&

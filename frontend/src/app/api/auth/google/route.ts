@@ -24,7 +24,13 @@ export async function POST(req: NextRequest) {
     
     try {
       const data = JSON.parse(text);
-      return NextResponse.json(data, { status: res.status });
+      const out = NextResponse.json(data, { status: res.status });
+      // Forward backend HttpOnly session & CSRF cookies as first-party cookies on this origin
+      const setCookies = typeof res.headers.getSetCookie === "function" ? res.headers.getSetCookie() : [];
+      for (const c of setCookies) {
+        out.headers.append("set-cookie", c);
+      }
+      return out;
     } catch {
       if (res.status === 429) {
         const renderRouting = res.headers.get("x-render-routing") || "";

@@ -8,6 +8,7 @@ from sqlalchemy import inspect, text, event
 from sqlalchemy.exc import DisconnectionError
 from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker, AsyncSession
 from sqlalchemy.orm import DeclarativeBase
+from sqlalchemy.pool import NullPool
 
 DATABASE_URL = os.getenv("DATABASE_URL", "sqlite+aiosqlite:///./velyrion.db")
 
@@ -40,15 +41,25 @@ if _is_postgres:
     # Disable asyncpg's prepared statement cache so Neon's PgBouncer transaction pooler never hangs/errors.
     # Instead of running `SELECT 1` on EVERY checkout (costing ~800ms per warm request over WAN),
     # we attach an idle-only ping below when a connection has been idle > 30s.
-    _engine_kwargs.update({
-        "pool_recycle": 180,
-        "pool_size": 5,
-        "max_overflow": 10,
-        "connect_args": {
-            "statement_cache_size": 0,
-            "prepared_statement_cache_size": 0,
-        },
-    })
+    if os.getenv("DB_NULL_POOL", "").lower() in ("1", "true"):
+        _engine_kwargs.update({
+            "poolclass": NullPool,
+            "pool_pre_ping": False,
+            "connect_args": {
+                "statement_cache_size": 0,
+                "prepared_statement_cache_size": 0,
+            },
+        })
+    else:
+        _engine_kwargs.update({
+            "pool_recycle": 180,
+            "pool_size": 5,
+            "max_overflow": 10,
+            "connect_args": {
+                "statement_cache_size": 0,
+                "prepared_statement_cache_size": 0,
+            },
+        })
 
 engine = create_async_engine(DATABASE_URL, **_engine_kwargs)
 
@@ -86,11 +97,17 @@ _COLUMN_MIGRATIONS = [
     ("users", "is_suspended", "BOOLEAN DEFAULT FALSE"),
     ("users", "suspended_at", "TIMESTAMP"),
     ("users", "suspended_reason", "VARCHAR(255) DEFAULT ''"),
+    ("users", "mfa_enabled", "BOOLEAN DEFAULT FALSE"),
+    ("users", "mfa_secret_encrypted", "VARCHAR(512)"),
+    ("users", "mfa_backup_codes", "JSON"),
     ("organizations", "is_suspended", "BOOLEAN DEFAULT FALSE"),
     ("organizations", "suspended_at", "TIMESTAMP"),
     ("organizations", "suspended_reason", "VARCHAR(255) DEFAULT ''"),
     ("organizations", "deleted_at", "TIMESTAMP"),
     ("organizations", "deleted_by", "VARCHAR(64)"),
+    ("audit_logs", "idempotency_key", "VARCHAR(128)"),
+    ("api_keys", "scopes", "JSON"),
+    ("api_keys", "expires_at", "TIMESTAMP"),
     ("threat_patterns", "org_id", "VARCHAR(64)"),
     ("regulatory_assessments", "org_id", "VARCHAR(64)"),
     ("trust_agreements", "org_id", "VARCHAR(64)"),

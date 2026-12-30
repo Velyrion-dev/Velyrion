@@ -190,7 +190,7 @@ async def check_agent_status(
     """SDK heartbeat — check if agent should continue, pause, or die."""
     from routers.api_keys import resolve_sdk_org_id
     import env_config
-    sdk_org_id = await resolve_sdk_org_id(request, db)
+    sdk_org_id = await resolve_sdk_org_id(request, db, required_scope="agents:read")
     if not sdk_org_id and (env_config.IS_STRICT or os.getenv("REQUIRE_SDK_AUTH", "").lower() == "true"):
         # Also allow JWT Bearer token if present
         auth_hdr = request.headers.get("authorization", "").strip()
