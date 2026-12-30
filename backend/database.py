@@ -89,6 +89,8 @@ _COLUMN_MIGRATIONS = [
     ("organizations", "is_suspended", "BOOLEAN DEFAULT FALSE"),
     ("organizations", "suspended_at", "TIMESTAMP"),
     ("organizations", "suspended_reason", "VARCHAR(255) DEFAULT ''"),
+    ("organizations", "deleted_at", "TIMESTAMP"),
+    ("organizations", "deleted_by", "VARCHAR(64)"),
     ("threat_patterns", "org_id", "VARCHAR(64)"),
     ("regulatory_assessments", "org_id", "VARCHAR(64)"),
     ("trust_agreements", "org_id", "VARCHAR(64)"),

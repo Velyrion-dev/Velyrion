@@ -6,7 +6,7 @@ import PublicShell from "./PublicShell";
 import { ToastProvider } from "./ToastProvider";
 import { useAuth } from "@/lib/auth";
 import { useState, useEffect } from "react";
-import { Menu, X } from "lucide-react";
+import { Menu, X, Ban } from "lucide-react";
 
 const PUBLIC_PATHS = [
   "/",
@@ -68,7 +68,7 @@ const KNOWN_PROTECTED_PREFIXES = [
 export default function ConditionalLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
-  const { isAuthenticated, isLoading, user } = useAuth();
+  const { isAuthenticated, isLoading, user, suspendedNotice, clearSuspension, logout } = useAuth();
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
   const isPublic = PUBLIC_PATHS.includes(pathname);
@@ -176,6 +176,75 @@ export default function ConditionalLayout({ children }: { children: React.ReactN
   // Not authenticated — will redirect via useEffect
   if (!isAuthenticated) {
     return null;
+  }
+
+  // Dedicated full-screen gate if user account or active org is suspended
+  if (suspendedNotice && !pathname.startsWith("/org")) {
+    const isOrgSuspended = suspendedNotice.startsWith("Organization suspended");
+    return (
+      <ToastProvider>
+        <div
+          role="alert"
+          style={{
+            minHeight: "100vh",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            padding: 24,
+            background: "var(--bg-primary)",
+          }}
+        >
+          <div
+            className="console-card"
+            style={{ maxWidth: 480, width: "100%", textAlign: "center", padding: "32px 28px" }}
+          >
+            <div style={{ display: "flex", justifyContent: "center", marginBottom: 14 }}>
+              <div
+                style={{
+                  width: 48,
+                  height: 48,
+                  borderRadius: "50%",
+                  background: "rgba(239,68,68,0.14)",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  color: "var(--accent-red)",
+                }}
+              >
+                <Ban size={24} />
+              </div>
+            </div>
+            <h1 style={{ fontSize: 22, fontWeight: 700, color: "var(--text-primary)", margin: "0 0 8px" }}>
+              {isOrgSuspended ? "Organization Suspended" : "Account Suspended"}
+            </h1>
+            <p style={{ color: "var(--text-secondary)", fontSize: 13.5, lineHeight: 1.6, margin: "0 0 22px" }}>
+              {suspendedNotice}
+            </p>
+            <div style={{ display: "flex", gap: 10, justifyContent: "center", flexWrap: "wrap" }}>
+              {isOrgSuspended && (
+                <Link
+                  href="/org"
+                  className="btn btn-secondary"
+                  onClick={() => clearSuspension()}
+                >
+                  Switch Organization
+                </Link>
+              )}
+              <button
+                type="button"
+                className="btn btn-danger"
+                onClick={async () => {
+                  await logout();
+                  router.replace("/login");
+                }}
+              >
+                Sign Out
+              </button>
+            </div>
+          </div>
+        </div>
+      </ToastProvider>
+    );
   }
 
   // Authenticated — show sticky mobile header + slide-over sidebar layout

@@ -115,7 +115,15 @@ async function fetchAPI<T>(path: string, options?: RequestInit, isRetry = false)
       }
     }
     const err = await res.json().catch(() => ({ detail: res.statusText || `HTTP ${res.status}` }));
-    throw new Error(err.detail || "API Error");
+    const detail = String(err.detail || "API Error");
+    if (
+      res.status === 403 &&
+      typeof window !== "undefined" &&
+      (detail.startsWith("Account suspended") || detail.startsWith("Organization suspended"))
+    ) {
+      window.dispatchEvent(new CustomEvent("velyrion:suspended", { detail }));
+    }
+    throw new Error(detail);
   }
   return res.json();
 }
@@ -617,11 +625,22 @@ export const groupApi = {
 export const platformAdmin = {
   getStats: () => fetchAPI<{
     total_users: number; suspended_users: number; total_orgs: number; suspended_orgs: number;
-    total_agents: number; active_agents: number; locked_agents: number; total_groups: number;
-    pending_invitations: number;
+    archived_orgs: number; total_agents: number; active_agents: number; locked_agents: number;
+    total_groups: number; pending_invitations: number;
   }>("/api/admin/stats"),
   getUsers: () => fetchAPI<any[]>("/api/admin/users"),
-  getOrgs: () => fetchAPI<any[]>("/api/admin/orgs"),
+  getUserSessions: (userId: string) =>
+    fetchAPI<{ token_id: string; created_at: string; expires_at: string }[]>(`/api/admin/users/${userId}/sessions`),
+  revokeUserSession: (userId: string, tokenId: string) =>
+    fetchAPI<{ message: string; token_id: string }>(`/api/admin/users/${userId}/sessions/${tokenId}`, { method: "DELETE" }),
+  getOrgs: (includeDeleted = false) =>
+    fetchAPI<any[]>(`/api/admin/orgs${includeDeleted ? "?include_deleted=true" : ""}`),
+  getOrgApiKeys: (orgId: string) =>
+    fetchAPI<{ key_id: string; name: string; key_prefix: string; active: boolean; last_used_at: string; created_at: string }[]>(`/api/admin/orgs/${orgId}/api-keys`),
+  revokeOrgApiKey: (orgId: string, keyId: string) =>
+    fetchAPI<{ message: string; key_id: string }>(`/api/admin/orgs/${orgId}/api-keys/${keyId}`, { method: "DELETE" }),
+  restoreOrg: (orgId: string) =>
+    fetchAPI<{ message: string }>(`/api/admin/orgs/${orgId}/restore`, { method: "POST" }),
   getOrgDetail: (orgId: string) => fetchAPI<any>(`/api/admin/orgs/${orgId}`),
   updateOrg: (orgId: string, data: { plan?: string; max_agents?: number; max_members?: number }) =>
     fetchAPI<any>(`/api/admin/orgs/${orgId}`, { method: "PATCH", body: JSON.stringify(data) }),
@@ -635,8 +654,8 @@ export const platformAdmin = {
     fetchAPI<{ message: string }>(`/api/admin/orgs/${orgId}/members/${userId}/role`, { method: "PUT", body: JSON.stringify({ role }) }),
   removeOrgMember: (orgId: string, userId: string) =>
     fetchAPI<{ message: string }>(`/api/admin/orgs/${orgId}/members/${userId}`, { method: "DELETE" }),
-  deleteOrg: (orgId: string) =>
-    fetchAPI<{ message: string }>(`/api/admin/orgs/${orgId}`, { method: "DELETE" }),
+  deleteOrg: (orgId: string, permanent = false) =>
+    fetchAPI<{ message: string; archived?: boolean }>(`/api/admin/orgs/${orgId}${permanent ? "?permanent=true" : ""}`, { method: "DELETE" }),
   changeUserRole: (userId: string, role: string) =>
     fetchAPI<{ message: string }>(`/api/admin/users/${userId}/role?role=${role}`, { method: "PATCH" }),
   suspendUser: (userId: string, reason = "") =>
