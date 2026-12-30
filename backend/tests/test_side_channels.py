@@ -237,7 +237,14 @@ def test_auth_timing_mcp_ssrf_and_inter_agent_firewall():
             r_a1 = await client.post("/api/agents", headers=headers, json={"agent_name": "Agent One", "owner_email": email, "allowed_tools": ["read_invoice"]})
             r_a2 = await client.post("/api/agents", headers=headers, json={"agent_name": "Agent Two", "owner_email": email})
             assert r_a1.status_code == 201 and r_a2.status_code == 201
-            with patch("engines.url_guard.socket.getaddrinfo", return_value=[(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("169.254.169.254", 443))]):
+            real_getaddrinfo = socket.getaddrinfo
+
+            def fake_getaddrinfo(host, port, *args, **kwargs):
+                if host == "rebind.attacker.example":
+                    return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("169.254.169.254", port))]
+                return real_getaddrinfo(host, port, *args, **kwargs)
+
+            with patch("engines.url_guard.socket.getaddrinfo", side_effect=fake_getaddrinfo):
                 r_fwd = await client.post("/api/mcp/rpc", headers=headers, json={
                     "method": "tools/call",
                     "agent_id": r_a1.json()["agent_id"],

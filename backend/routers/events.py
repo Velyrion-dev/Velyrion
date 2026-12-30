@@ -20,7 +20,11 @@ from engines.crypto_chain import compute_event_hash, GENESIS_HASH
 from engines.security_firewall import redact_sensitive_data, scan_prompt_and_tool_injection
 from engines.crypto_receipts import sign_decision_receipt
 from ws_manager import ws_manager
-from auth import get_current_user, decode_token, assert_org_active, assert_user_and_org_active
+from jose import JWTError
+from auth import (
+    get_current_user, decode_token, assert_org_active,
+    assert_user_and_org_active, load_user_with_membership,
+)
 from routers.user_scope import get_user_agent_ids, get_user_org_id, get_admin_org_id_if_full_access
 from routers.api_keys import resolve_sdk_org_id
 from routers.policies import ensure_org_default_policies, evaluate_policy_rows
@@ -105,20 +109,18 @@ async def _authorize_event_ingestion(
         token = auth_hdr[7:].strip()
         try:
             payload = decode_token(token)
-            if payload.get("type") == "workload" and payload.get("org_id"):
-                wl_org_id = str(payload["org_id"])
-                await assert_org_active(wl_org_id, db)
-                return wl_org_id, None
-            if payload.get("type") == "access" and payload.get("sub"):
-                user = await db.get(User, payload["sub"])
-                if user:
-                    await assert_user_and_org_active(user, db)
-                    org_id = await get_user_org_id(user, db)
-                    return org_id, user
-        except HTTPException:
-            raise
-        except Exception:
+        except (JWTError, ValueError):
             raise HTTPException(status_code=401, detail="Invalid or expired Bearer token")
+        if payload.get("type") == "workload" and payload.get("org_id"):
+            wl_org_id = str(payload["org_id"])
+            await assert_org_active(wl_org_id, db)
+            return wl_org_id, None
+        if payload.get("type") == "access" and payload.get("sub"):
+            user = await load_user_with_membership(payload["sub"], db)
+            if user:
+                await assert_user_and_org_active(user, db)
+                org_id = await get_user_org_id(user, db)
+                return org_id, user
         raise HTTPException(status_code=401, detail="Invalid credentials")
 
     import env_config
