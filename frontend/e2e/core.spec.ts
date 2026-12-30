@@ -63,13 +63,13 @@ test.describe("Velyrion core browser flows", () => {
 
     // 6. Verify-email public route renders
     await page.goto("/verify-email", { waitUntil: "networkidle" });
-    await expect(page.locator("body")).toContainText(/verify/i);
+    await expect(page.locator("body")).toContainText(/verif/i);
   });
 
   test("mobile login viewport has zero horizontal overflow", async ({ page }, testInfo) => {
     test.skip(testInfo.project.name !== "mobile-chromium", "Mobile viewport check");
     await page.goto("/login", { waitUntil: "networkidle" });
-    await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Sign in", exact: true })).toBeVisible();
     const overflow = await page.evaluate(
       () => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1
     );
