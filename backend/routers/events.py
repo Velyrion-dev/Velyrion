@@ -1,11 +1,12 @@
 """Event Logging Router — SDK event ingestion with auth, policy evaluation, anomaly detection, and org-scoped audit chain."""
 
+import asyncio
 import os
 from datetime import datetime, timedelta
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, func
-from database import get_db
+from sqlalchemy import select, func, text
+from database import get_db, _is_postgres
 from models import (
     Agent, AuditLog, Violation, ApprovalRequest, RiskLevel,
     AlertType, AgentStatus, ApprovalStatus, User,
@@ -19,7 +20,11 @@ from engines.crypto_chain import compute_event_hash, GENESIS_HASH
 from engines.security_firewall import redact_sensitive_data, scan_prompt_and_tool_injection
 from engines.crypto_receipts import sign_decision_receipt
 from ws_manager import ws_manager
-from auth import get_current_user, decode_token, assert_org_active, assert_user_and_org_active
+from jose import JWTError
+from auth import (
+    get_current_user, decode_token, assert_org_active,
+    assert_user_and_org_active, load_user_with_membership,
+)
 from routers.user_scope import get_user_agent_ids, get_user_org_id, get_admin_org_id_if_full_access
 from routers.api_keys import resolve_sdk_org_id
 from routers.policies import ensure_org_default_policies, evaluate_policy_rows
@@ -34,8 +39,26 @@ def _severity_to_risk(sev: str) -> RiskLevel:
         return RiskLevel.MEDIUM
 
 
+_LOCAL_CHAIN_LOCKS: dict[str, asyncio.Lock] = {}
+
+
 async def _attach_org_chain_hash(db: AsyncSession, audit: AuditLog, agent: Agent) -> None:
-    """Compute SHA-256 hash linked to the previous event within the same organization."""
+    """
+    Compute SHA-256 hash linked to the previous event within the same organization.
+    Uses PostgreSQL transaction-scoped advisory locks (`pg_advisory_xact_lock`) or per-org
+    asyncio locks on SQLite to prevent concurrent ingestion from forking the chain.
+    """
+    lock_key = f"velyrion_chain:{agent.org_id or agent.agent_id}"
+    if _is_postgres:
+        await db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": lock_key})
+        await _compute_and_set_chain_hash(db, audit, agent)
+    else:
+        lock = _LOCAL_CHAIN_LOCKS.setdefault(lock_key, asyncio.Lock())
+        async with lock:
+            await _compute_and_set_chain_hash(db, audit, agent)
+
+
+async def _compute_and_set_chain_hash(db: AsyncSession, audit: AuditLog, agent: Agent) -> None:
     if agent.org_id:
         org_agent_ids = [
             row[0]
@@ -71,9 +94,13 @@ async def _attach_org_chain_hash(db: AsyncSession, audit: AuditLog, agent: Agent
     )
 
 
-async def _authorize_event_ingestion(request: Request, db: AsyncSession) -> tuple[str | None, User | None]:
+async def _authorize_event_ingestion(
+    request: Request,
+    db: AsyncSession,
+    required_scope: str = "events:write",
+) -> tuple[str | None, User | None]:
     """Authenticate ingestion via `vlr_sk_` API key or Bearer JWT; enforce in production."""
-    sdk_org_id = await resolve_sdk_org_id(request, db)
+    sdk_org_id = await resolve_sdk_org_id(request, db, required_scope=required_scope)
     if sdk_org_id:
         return sdk_org_id, None
 
@@ -82,20 +109,18 @@ async def _authorize_event_ingestion(request: Request, db: AsyncSession) -> tupl
         token = auth_hdr[7:].strip()
         try:
             payload = decode_token(token)
-            if payload.get("type") == "workload" and payload.get("org_id"):
-                wl_org_id = str(payload["org_id"])
-                await assert_org_active(wl_org_id, db)
-                return wl_org_id, None
-            if payload.get("type") == "access" and payload.get("sub"):
-                user = await db.get(User, payload["sub"])
-                if user:
-                    await assert_user_and_org_active(user, db)
-                    org_id = await get_user_org_id(user, db)
-                    return org_id, user
-        except HTTPException:
-            raise
-        except Exception:
+        except (JWTError, ValueError):
             raise HTTPException(status_code=401, detail="Invalid or expired Bearer token")
+        if payload.get("type") == "workload" and payload.get("org_id"):
+            wl_org_id = str(payload["org_id"])
+            await assert_org_active(wl_org_id, db)
+            return wl_org_id, None
+        if payload.get("type") == "access" and payload.get("sub"):
+            user = await load_user_with_membership(payload["sub"], db)
+            if user:
+                await assert_user_and_org_active(user, db)
+                org_id = await get_user_org_id(user, db)
+                return org_id, user
         raise HTTPException(status_code=401, detail="Invalid credentials")
 
     import env_config
@@ -109,13 +134,28 @@ async def _authorize_event_ingestion(request: Request, db: AsyncSession) -> tupl
 async def ingest_event(
     event: EventCreate,
     request: Request,
+    response: Response,
     db: AsyncSession = Depends(get_db),
 ):
     """
-    Main ingestion endpoint — authenticates SDK/user, evaluates permissions and
-    DB-persisted org policies, detects anomalies, and logs hash-chained audit records.
+    Main ingestion endpoint — authenticates SDK/user, deduplicates idempotency keys, evaluates
+    permissions and DB-persisted org policies, detects anomalies, and logs hash-chained audit records.
     """
-    caller_org_id, caller_user = await _authorize_event_ingestion(request, db)
+    caller_org_id, caller_user = await _authorize_event_ingestion(request, db, required_scope="events:write")
+
+    idem_key = (event.idempotency_key or request.headers.get("idempotency-key") or "").strip()[:128] or None
+    if idem_key:
+        existing_res = await db.execute(
+            select(AuditLog).where(
+                AuditLog.agent_id == event.agent_id,
+                AuditLog.idempotency_key == idem_key,
+            )
+        )
+        existing_audit = existing_res.scalar_one_or_none()
+        if existing_audit:
+            response.headers["X-Idempotent-Replay"] = "true"
+            setattr(existing_audit, "idempotent_replay", True)
+            return existing_audit
 
     # 1. Check agent exists & verify tenant ownership
     agent = await db.get(Agent, event.agent_id)
@@ -272,6 +312,7 @@ async def ingest_event(
             )
             audit = AuditLog(
                 agent_id=agent.agent_id,
+                idempotency_key=idem_key,
                 agent_name=agent.agent_name,
                 task_description=event.task_description,
                 tool_used=event.tool_used,
@@ -337,6 +378,7 @@ async def ingest_event(
     # 5. Create immutable audit log entry with org-scoped cryptographic hash chain
     audit = AuditLog(
         agent_id=agent.agent_id,
+        idempotency_key=idem_key,
         agent_name=agent.agent_name,
         task_description=event.task_description,
         tool_used=event.tool_used,

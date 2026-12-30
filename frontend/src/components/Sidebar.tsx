@@ -133,10 +133,9 @@ export default function Sidebar({ className = "", onClose }: { className?: strin
 
   useEffect(() => {
     let active = true;
-    const apiBase = process.env.NEXT_PUBLIC_API_URL || "https://velyrion.onrender.com";
+    const apiBase = typeof window !== "undefined" ? "/backend-api" : (process.env.NEXT_PUBLIC_API_URL || "https://velyrion.onrender.com");
 
     const probe = async () => {
-      const token = typeof window !== "undefined" ? localStorage.getItem("velyrion_access_token") : null;
       const nowLabel = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
       try {
         const gwRes = await fetch(`${apiBase}/health`, { signal: AbortSignal.timeout(8000) });
@@ -144,26 +143,28 @@ export default function Sidebar({ className = "", onClose }: { className?: strin
           if (active) setNodeHealth({ state: "degraded", label: "Gateway Degraded", checkedAt: nowLabel });
           return;
         }
-        if (token) {
-          const agStart = Date.now();
-          const agRes = await fetch(`${apiBase}/api/agents`, {
-            headers: { Authorization: `Bearer ${token}` },
-            signal: AbortSignal.timeout(8000),
-          });
-          const agMs = Date.now() - agStart;
-          if (!agRes.ok) {
-            if (active) setNodeHealth({ state: "degraded", label: "Registry Dependency Error", checkedAt: nowLabel });
-            return;
-          }
-          if (agMs > 3000) {
-            if (active) setNodeHealth({ state: "degraded", label: `Registry Slow (${(agMs / 1000).toFixed(1)}s)`, checkedAt: nowLabel });
-            return;
-          }
+        const agStart = Date.now();
+        const agRes = await fetch(`${apiBase}/api/agents`, {
+          credentials: "include",
+          signal: AbortSignal.timeout(8000),
+        });
+        const agMs = Date.now() - agStart;
+        if (agRes.status === 401) {
+          if (active) setNodeHealth({ state: "operational", label: "Core Gateway OK", checkedAt: nowLabel });
+          return;
+        }
+        if (!agRes.ok) {
+          if (active) setNodeHealth({ state: "degraded", label: "Registry Dependency Error", checkedAt: nowLabel });
+          return;
+        }
+        if (agMs > 3000) {
+          if (active) setNodeHealth({ state: "degraded", label: `Registry Slow (${(agMs / 1000).toFixed(1)}s)`, checkedAt: nowLabel });
+          return;
         }
         if (active) {
           setNodeHealth({
             state: "operational",
-            label: token ? "Gateway & Registry OK" : "Core Gateway OK",
+            label: "Gateway & Registry OK",
             checkedAt: nowLabel,
           });
         }

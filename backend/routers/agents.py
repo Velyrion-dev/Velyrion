@@ -6,7 +6,10 @@ from sqlalchemy import select, func
 from database import get_db
 from models import Agent, AgentStatus, User, Organization
 from schemas import AgentCreate, AgentUpdate, AgentResponse
-from auth import get_current_user, decode_token, load_user_with_membership, assert_org_active, assert_user_and_org_active
+from auth import (
+    get_current_user, decode_token, load_user_with_membership,
+    assert_org_active, assert_user_and_org_active, extract_access_token, enforce_csrf_if_cookie,
+)
 from models import AgentGroupMember, AgentGroupAssignment
 from routers.user_scope import (
     get_user_org_id, get_user_agent_ids, get_admin_org_id_if_full_access, require_operator_access,
@@ -90,17 +93,18 @@ async def _resolve_agent_filter(request: Request, db: AsyncSession) -> tuple[str
     - (org_id, None) for full-org SDK key, workload JWT, or SUPER_ADMIN/ADMIN user
     - (None, [ids]) for group-scoped OPERATOR/VIEWER or org-less user
     """
-    sdk_org_id = await resolve_sdk_org_id(request, db)
+    sdk_org_id = await resolve_sdk_org_id(request, db, required_scope="agents:read")
     if sdk_org_id:
         if sdk_org_id == "__legacy__":
             return "__all__", None
         return sdk_org_id, None
 
-    auth_hdr = request.headers.get("authorization", "").strip()
-    if not auth_hdr.lower().startswith("bearer "):
-        raise HTTPException(status_code=401, detail="Not authenticated. Provide a Bearer token or x-api-key.")
+    raw_token, via_cookie = extract_access_token(request)
+    if not raw_token:
+        raise HTTPException(status_code=401, detail="Not authenticated. Provide a Bearer token, session cookie, or x-api-key.")
+    enforce_csrf_if_cookie(request, via_cookie)
     try:
-        payload = decode_token(auth_hdr[7:].strip())
+        payload = decode_token(raw_token)
         if payload.get("type") == "workload" and payload.get("org_id"):
             wl_org_id = str(payload["org_id"])
             await assert_org_active(wl_org_id, db)
@@ -152,11 +156,17 @@ async def get_agent(
     request: Request,
     db: AsyncSession = Depends(get_db),
 ):
-    allowed_ids = await _resolve_agent_viewer(request, db)
+    org_id, allowed_ids = await _resolve_agent_filter(request, db)
     agent = await db.get(Agent, agent_id)
-    if not agent or agent.agent_id not in allowed_ids:
+    if not agent:
         raise HTTPException(status_code=404, detail="Agent not found")
-    return agent
+    if org_id == "__all__":
+        return agent
+    if org_id and agent.org_id == org_id:
+        return agent
+    if allowed_ids and agent.agent_id in allowed_ids:
+        return agent
+    raise HTTPException(status_code=404, detail="Agent not found")
 
 
 @router.put("/{agent_id}", response_model=AgentResponse)

@@ -12,7 +12,7 @@ import {
   Radio,
   RefreshCw,
 } from "lucide-react";
-import { api, refreshSessionTokens } from "@/lib/api";
+import { api, getWsTicket, refreshSessionTokens } from "@/lib/api";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || "https://velyrion.onrender.com";
 const WS_BASE = API_BASE.replace("https://", "wss://").replace("http://", "ws://") + "/ws/events";
@@ -144,15 +144,15 @@ export default function LiveFeedPage() {
           return;
         }
       }
-      const token = getToken();
-      if (!token) {
+      const ticket = await getWsTicket();
+      if (!ticket) {
         setConnected(false);
         setWsState("AUTH_REQUIRED");
         return;
       }
       setWsState("CONNECTING");
       try {
-        const wsUrl = `${WS_BASE}?token=${encodeURIComponent(token)}`;
+        const wsUrl = `${WS_BASE}?token=${encodeURIComponent(ticket)}`;
         ws = new WebSocket(wsUrl);
         wsRef.current = ws;
         ws.onopen = () => {

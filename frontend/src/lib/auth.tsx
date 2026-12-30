@@ -1,6 +1,6 @@
 "use client";
 import { createContext, useContext, useEffect, useState, useCallback, ReactNode } from "react";
-import { refreshSessionTokens } from "./api";
+import { getCsrfToken, refreshSessionTokens } from "./api";
 
 interface OrgData {
   org_id: string;
@@ -17,9 +17,15 @@ interface UserData {
   avatar_url: string;
   role: string;
   email_verified: boolean;
+  mfa_enabled?: boolean;
   created_at: string;
   org: OrgData | null;
   preferences?: Record<string, unknown>;
+}
+
+interface LoginResult {
+  mfaRequired: boolean;
+  challengeToken?: string;
 }
 
 interface AuthContextType {
@@ -28,7 +34,8 @@ interface AuthContextType {
   isAuthenticated: boolean;
   suspendedNotice: string | null;
   clearSuspension: () => void;
-  login: (email: string, password: string) => Promise<void>;
+  login: (email: string, password: string) => Promise<LoginResult>;
+  verifyMfaLogin: (challengeToken: string, code: string) => Promise<void>;
   signup: (name: string, email: string, password: string) => Promise<void>;
   googleLogin: (credential: string) => Promise<void>;
   logout: () => Promise<void>;
@@ -37,33 +44,10 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | null>(null);
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || "https://velyrion.onrender.com";
-
-async function authFetch(path: string, options: RequestInit = {}) {
-  const maxRetries = 3;
-  for (let attempt = 1; attempt <= maxRetries; attempt++) {
-    try {
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 30000); // 30s timeout
-      const res = await fetch(`${API_BASE}${path}`, {
-        ...options,
-        signal: controller.signal,
-        headers: {
-          "Content-Type": "application/json",
-          ...options.headers,
-        },
-      });
-      clearTimeout(timeoutId);
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.detail || "Request failed");
-      return data;
-    } catch (err: unknown) {
-      if (attempt === maxRetries) throw err;
-      // Wait before retry (1s, 2s)
-      await new Promise(r => setTimeout(r, attempt * 1000));
-    }
-  }
-}
+const API_BASE =
+  typeof window !== "undefined"
+    ? "/backend-api"
+    : process.env.NEXT_PUBLIC_API_URL || "https://velyrion.onrender.com";
 
 class AuthHttpError extends Error {
   status: number;
@@ -73,20 +57,50 @@ class AuthHttpError extends Error {
   }
 }
 
-async function authFetchWithToken(path: string, options: RequestInit = {}) {
-  const token = localStorage.getItem("velyrion_access_token");
-  if (!token) throw new AuthHttpError(401, "Not authenticated");
+async function authFetch(path: string, options: RequestInit = {}) {
+  const method = (options.method || "GET").toUpperCase();
+  const maxRetries = 2;
+  for (let attempt = 1; attempt <= maxRetries; attempt++) {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 30000);
+    try {
+      const headers: Record<string, string> = {
+        "Content-Type": "application/json",
+        ...(options.headers as Record<string, string> || {}),
+      };
+      if (method !== "GET") {
+        const csrf = getCsrfToken();
+        if (csrf) headers["X-CSRF-Token"] = csrf;
+      }
+      const res = await fetch(`${API_BASE}${path}`, {
+        ...options,
+        credentials: "include",
+        signal: controller.signal,
+        headers,
+      });
+      const data = await res.json().catch(() => ({ detail: res.statusText }));
+      if (!res.ok) throw new AuthHttpError(res.status, data.detail || "Request failed");
+      return data;
+    } catch (err: unknown) {
+      if (err instanceof AuthHttpError && err.status >= 400 && err.status < 500) {
+        throw err;
+      }
+      if (attempt === maxRetries) throw err;
+      await new Promise((r) => setTimeout(r, attempt * 1000));
+    } finally {
+      clearTimeout(timeoutId);
+    }
+  }
+}
+
+async function authFetchWithCookie(path: string) {
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), 15000);
   try {
     const res = await fetch(`${API_BASE}${path}`, {
-      ...options,
+      credentials: "include",
       signal: controller.signal,
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${token}`,
-        ...options.headers,
-      },
+      headers: { "Content-Type": "application/json" },
     });
     const data = await res.json().catch(() => ({ detail: res.statusText }));
     if (!res.ok) throw new AuthHttpError(res.status, data.detail || "Request failed");
@@ -103,14 +117,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const clearSuspension = useCallback(() => setSuspendedNotice(null), []);
 
-  const saveTokens = (accessToken: string, refreshToken: string, userData: UserData) => {
-    localStorage.setItem("velyrion_access_token", accessToken);
-    localStorage.setItem("velyrion_refresh_token", refreshToken);
+  const saveUserCache = (userData: UserData) => {
+    // Store ONLY non-sensitive display metadata; JWTs live strictly in HttpOnly cookies.
+    localStorage.removeItem("velyrion_access_token");
+    localStorage.removeItem("velyrion_refresh_token");
     localStorage.setItem("velyrion_user", JSON.stringify(userData));
     setUser(userData);
   };
 
-  const clearTokens = () => {
+  const clearSession = () => {
     localStorage.removeItem("velyrion_access_token");
     localStorage.removeItem("velyrion_refresh_token");
     localStorage.removeItem("velyrion_user");
@@ -121,7 +136,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const result = await refreshSessionTokens();
     if (result.status === "refreshed") {
       if (result.user) {
-        setUser(result.user as UserData);
+        saveUserCache(result.user as UserData);
       } else {
         const cachedUser = localStorage.getItem("velyrion_user");
         if (cachedUser) {
@@ -131,36 +146,28 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       return "refreshed";
     }
     if (result.status === "invalid") {
-      clearTokens();
+      clearSession();
       return "invalid";
     }
-    // Keep cached session on transient 5xx/timeout/network blips
     return "transient_error";
   }, []);
 
-  // Check auth on mount
+  // Verify HttpOnly cookie session on mount
   useEffect(() => {
     const init = async () => {
-      const token = localStorage.getItem("velyrion_access_token");
+      // Purge any legacy localStorage JWT tokens immediately
+      localStorage.removeItem("velyrion_access_token");
+      localStorage.removeItem("velyrion_refresh_token");
+
       const cachedUser = localStorage.getItem("velyrion_user");
-
-      if (!token) {
-        setIsLoading(false);
-        return;
-      }
-
-      // Try cached user first for instant UI
       if (cachedUser) {
         try { setUser(JSON.parse(cachedUser)); } catch { /* ignore */ }
       }
 
-      // Verify token with server
       try {
-        const me = await authFetchWithToken("/api/auth/me");
-        setUser(me);
-        localStorage.setItem("velyrion_user", JSON.stringify(me));
+        const me = await authFetchWithCookie("/api/auth/me");
+        saveUserCache(me);
       } catch (err) {
-        // Only refresh & potentially clear tokens when the server actually rejected our JWT with 401
         if (err instanceof AuthHttpError && err.status === 401) {
           await tryRefresh();
         } else if (
@@ -169,6 +176,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           (err.message.startsWith("Account suspended") || err.message.startsWith("Organization suspended"))
         ) {
           setSuspendedNotice(err.message);
+        } else if (!cachedUser) {
+          clearSession();
         }
       }
 
@@ -187,7 +196,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => window.removeEventListener("velyrion:suspended", handler);
   }, []);
 
-  // Auto-refresh token before expiry (every 12 min)
+  // Proactively rotate HttpOnly cookies every 12 minutes
   useEffect(() => {
     if (!user) return;
     const interval = setInterval(() => {
@@ -196,12 +205,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => clearInterval(interval);
   }, [user, tryRefresh]);
 
-  const login = async (email: string, password: string) => {
+  const login = async (email: string, password: string): Promise<LoginResult> => {
     const data = await authFetch("/api/auth/login", {
       method: "POST",
       body: JSON.stringify({ email, password }),
     });
-    saveTokens(data.access_token, data.refresh_token, data.user);
+    if (data.mfa_required && data.mfa_challenge_token) {
+      return { mfaRequired: true, challengeToken: data.mfa_challenge_token };
+    }
+    saveUserCache(data.user);
+    return { mfaRequired: false };
+  };
+
+  const verifyMfaLogin = async (challengeToken: string, code: string) => {
+    const data = await authFetch("/api/auth/mfa/verify", {
+      method: "POST",
+      body: JSON.stringify({ challenge_token: challengeToken, code }),
+    });
+    saveUserCache(data.user);
   };
 
   const signup = async (name: string, email: string, password: string) => {
@@ -209,7 +230,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       method: "POST",
       body: JSON.stringify({ name, email, password }),
     });
-    saveTokens(data.access_token, data.refresh_token, data.user);
+    saveUserCache(data.user);
   };
 
   const googleLogin = async (credential: string) => {
@@ -217,33 +238,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       method: "POST",
       body: JSON.stringify({ credential }),
     });
-    saveTokens(data.access_token, data.refresh_token, data.user);
+    saveUserCache(data.user);
   };
 
   const logout = async () => {
-    const refreshToken = localStorage.getItem("velyrion_refresh_token");
-    if (refreshToken) {
-      try {
-        await authFetch("/api/auth/logout", {
-          method: "POST",
-          body: JSON.stringify({ refresh_token: refreshToken }),
-        });
-      } catch { /* ignore logout errors */ }
-    }
-    clearTokens();
+    try {
+      await authFetch("/api/auth/logout", { method: "POST", body: JSON.stringify({}) });
+    } catch { /* ignore logout errors */ }
+    clearSession();
     setSuspendedNotice(null);
   };
 
   const refreshUser = async () => {
     try {
-      const me = await authFetchWithToken("/api/auth/me");
-      setUser(me);
-      localStorage.setItem("velyrion_user", JSON.stringify(me));
+      const me = await authFetchWithCookie("/api/auth/me");
+      saveUserCache(me);
     } catch { /* ignore */ }
   };
 
   return (
-    <AuthContext.Provider value={{ user, isLoading, isAuthenticated: !!user, suspendedNotice, clearSuspension, login, signup, googleLogin, logout, refreshUser }}>
+    <AuthContext.Provider value={{ user, isLoading, isAuthenticated: !!user, suspendedNotice, clearSuspension, login, verifyMfaLogin, signup, googleLogin, logout, refreshUser }}>
       {children}
     </AuthContext.Provider>
   );
@@ -256,8 +270,7 @@ export function useAuth() {
 }
 
 export function getAccessToken(): string | null {
-  if (typeof window === "undefined") return null;
-  return localStorage.getItem("velyrion_access_token");
+  return null;
 }
 
 /** RBAC permission helpers */

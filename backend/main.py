@@ -35,6 +35,7 @@ from routers import platform_admin
 from routers import api_keys
 from routers import mcp_gateway, otel, well_known, workload_auth
 from ws_manager import ws_manager
+from engines.rate_limiter import RateLimiter, resolve_client_ip
 
 # ── Structured Logging ──────────────────────────────────────────────────────────
 
@@ -111,7 +112,9 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         logger.warning(f"Migration check skipped: {e}")
 
+    await ws_manager.start_pubsub()
     yield
+    await ws_manager.stop_pubsub()
     logger.info("VELYRION shutting down")
 
 
@@ -131,22 +134,20 @@ app.add_middleware(
     allow_origins=ALLOWED_ORIGINS,
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"],
-    allow_headers=["Authorization", "Content-Type", "X-API-Key", "X-Request-ID"],
+    allow_headers=["Authorization", "Content-Type", "X-API-Key", "X-Request-ID", "X-CSRF-Token", "Idempotency-Key"],
 )
 
-# ── Middleware: Request ID + Logging ────────────────────────────────────────────
+# ── Middleware: Request ID + Logging + Pluggable Rate Limiter ──────────────────
 
-rate_limit_store: dict[str, list[float]] = {}
+rate_limiter = RateLimiter(default_rpm=RATE_LIMIT_RPM)
 
 
 def _get_client_ip(request: Request) -> str:
-    xff = request.headers.get("x-forwarded-for", "").strip()
-    if xff:
-        return xff.split(",")[0].strip()
-    real_ip = request.headers.get("x-real-ip", "").strip()
-    if real_ip:
-        return real_ip
-    return request.client.host if request.client else "unknown"
+    return resolve_client_ip(
+        request.headers.get("x-forwarded-for", "").strip(),
+        request.headers.get("x-real-ip", "").strip(),
+        request.client.host if request.client else None,
+    )
 
 
 @app.middleware("http")
@@ -156,23 +157,14 @@ async def request_middleware(request: Request, call_next):
     start_time = time.time()
     client_ip = _get_client_ip(request)
 
-    # Rate limiting (per-IP, sliding window with stale-entry eviction)
-    now = time.time()
-    if len(rate_limit_store) > 5000:
-        stale_keys = [ip for ip, ts in rate_limit_store.items() if not ts or now - ts[-1] >= 60]
-        for ip in stale_keys:
-            rate_limit_store.pop(ip, None)
-
-    window = rate_limit_store.get(client_ip, [])
-    window = [t for t in window if now - t < 60]
-    if len(window) >= RATE_LIMIT_RPM:
-        logger.warning(f"[{request_id}] Rate limit exceeded for {client_ip}")
+    # Rate limiting (strict per-route limits on auth endpoints; Redis-backed when REDIS_URL is set)
+    allowed, _limit = await rate_limiter.allow(client_ip, request.url.path)
+    if not allowed:
+        logger.warning(f"[{request_id}] Rate limit exceeded for {client_ip} on {request.url.path}")
         return JSONResponse(
             status_code=429,
             content={"detail": "Rate limit exceeded. Try again later."},
         )
-    window.append(now)
-    rate_limit_store[client_ip] = window
 
     # Legacy global API key check (only when VELYRION_API_KEY env var is explicitly set; per-org vlr_sk_ keys are validated by api_keys router)
     if API_KEY and request.url.path.startswith("/api/"):
