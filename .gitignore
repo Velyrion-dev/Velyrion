@@ -34,6 +34,12 @@ Thumbs.db
 *.log
 npm-debug.log*
 
+# Playwright E2E artifacts
+frontend/test-results/
+frontend/playwright-report/
+frontend/blob-report/
+frontend/playwright/.cache/
+
 # Dev-only scripts
 generate_docs.py
 test_v2.py

@@ -1,8 +1,17 @@
 "use client";
-import { useEffect, useState, useCallback } from "react";
+import { useMemo, useState } from "react";
 import Link from "next/link";
+import { useQuery } from "@tanstack/react-query";
+import { type ColumnDef } from "@tanstack/react-table";
 import { AlertTriangle, RefreshCw } from "lucide-react";
-import { api, AuditEvent } from "@/lib/api";
+import { api, type AuditEvent } from "@/lib/api";
+import { PageHeader } from "@/components/ui/page-header";
+import { DataTable } from "@/components/ui/data-table";
+import { Badge, statusBadgeVariant } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Select } from "@/components/ui/input";
+import { Skeleton } from "@/components/ui/skeleton";
+import { cn } from "@/lib/utils";
 
 function formatTime(ts: string) {
   const d = new Date(ts);
@@ -14,180 +23,198 @@ function formatTime(ts: string) {
   return `${mon} ${day}, ${h}:${m}:${s}`;
 }
 
-function formatClock(d: Date) {
-  const h = String(d.getHours()).padStart(2, "0");
-  const m = String(d.getMinutes()).padStart(2, "0");
-  const s = String(d.getSeconds()).padStart(2, "0");
-  return `${h}:${m}:${s}`;
-}
-
 export default function EventsPage() {
-  const [events, setEvents] = useState<AuditEvent[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [search, setSearch] = useState("");
   const [riskFilter, setRiskFilter] = useState("");
   const [autoRefresh, setAutoRefresh] = useState(true);
-  const [lastUpdate, setLastUpdate] = useState<Date | null>(null);
 
-  const reload = useCallback(() => {
-    api.getEvents(200)
-      .then(data => {
-        setEvents(data);
-        setError(null);
-        setLastUpdate(new Date());
-      })
-      .catch((err: unknown) => {
-        const message = err instanceof Error ? err.message : "Failed to load events";
-        setError(message);
-      })
-      .finally(() => setLoading(false));
-  }, []);
-
-  useEffect(() => {
-    reload();
-    if (!autoRefresh) return;
-    const interval = setInterval(reload, 10000);
-    return () => clearInterval(interval);
-  }, [reload, autoRefresh]);
-
-  const filtered = events.filter(e => {
-    const matchSearch = !search ||
-      e.agent_name.toLowerCase().includes(search.toLowerCase()) ||
-      e.task_description.toLowerCase().includes(search.toLowerCase()) ||
-      e.tool_used.toLowerCase().includes(search.toLowerCase());
-    const matchRisk = !riskFilter || e.risk_level === riskFilter;
-    return matchSearch && matchRisk;
+  const {
+    data: events = [],
+    isLoading,
+    error,
+    dataUpdatedAt,
+    refetch,
+  } = useQuery<AuditEvent[]>({
+    queryKey: ["events", 200],
+    queryFn: () => api.getEvents(200),
+    refetchInterval: autoRefresh ? 10_000 : false,
   });
 
+  const filtered = useMemo(
+    () => (riskFilter ? events.filter((e) => e.risk_level === riskFilter) : events),
+    [events, riskFilter]
+  );
+
+  const columns = useMemo<ColumnDef<AuditEvent>[]>(
+    () => [
+      {
+        accessorKey: "timestamp",
+        header: "Timestamp",
+        cell: ({ row }) => (
+          <span className="timestamp whitespace-nowrap">{formatTime(row.original.timestamp)}</span>
+        ),
+      },
+      {
+        accessorKey: "agent_name",
+        header: "Agent",
+        cell: ({ row }) => (
+          <span className="font-medium text-[var(--text-primary)]">{row.original.agent_name}</span>
+        ),
+      },
+      {
+        accessorKey: "task_description",
+        header: "Task",
+        cell: ({ row }) => (
+          <span className="block max-w-[300px] truncate" title={row.original.task_description}>
+            {row.original.task_description}
+          </span>
+        ),
+      },
+      {
+        accessorKey: "tool_used",
+        header: "Tool",
+        cell: ({ row }) => (
+          <code className="rounded bg-[var(--bg-secondary)] px-1.5 py-0.5 text-[11px] text-cyan-400">
+            {row.original.tool_used}
+          </code>
+        ),
+      },
+      {
+        accessorKey: "confidence_score",
+        header: "Confidence",
+        cell: ({ row }) => {
+          const score = row.original.confidence_score;
+          return (
+            <span
+              className={cn(
+                "font-bold tabular-nums",
+                score >= 0.8 ? "text-emerald-400" : score >= 0.6 ? "text-amber-400" : "text-red-400"
+              )}
+            >
+              {(score * 100).toFixed(0)}%
+            </span>
+          );
+        },
+      },
+      {
+        accessorKey: "duration_ms",
+        header: "Duration",
+        cell: ({ row }) => <span className="text-xs tabular-nums">{row.original.duration_ms}ms</span>,
+      },
+      {
+        accessorKey: "token_cost",
+        header: "Tokens",
+        cell: ({ row }) => (
+          <span className="text-xs tabular-nums">{row.original.token_cost.toLocaleString()}</span>
+        ),
+      },
+      {
+        accessorKey: "risk_level",
+        header: "Risk",
+        cell: ({ row }) => (
+          <Badge variant={statusBadgeVariant(row.original.risk_level)}>
+            {row.original.risk_level}
+          </Badge>
+        ),
+      },
+      {
+        accessorKey: "human_in_loop",
+        header: "HITL",
+        cell: ({ row }) =>
+          row.original.human_in_loop ? <Badge variant="purple">HITL</Badge> : null,
+      },
+    ],
+    []
+  );
+
+  const errorMessage = error instanceof Error ? error.message : error ? String(error) : null;
+  const lastUpdatedText = dataUpdatedAt
+    ? new Date(dataUpdatedAt).toLocaleTimeString([], { hour12: false })
+    : "";
+
   return (
-    <div>
-      <div className="page-header" style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
-        <div>
-          <h1>Live Activity Feed</h1>
-          <p>Real-time audit trail of all agent actions across your organization</p>
-        </div>
-        <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-          {autoRefresh && (
-            <div className="live-indicator">
-              <span className="live-dot" />
-              Live
-            </div>
-          )}
-          <button
-            className={`btn ${autoRefresh ? "btn-success" : "btn-ghost"} btn-sm`}
-            onClick={() => setAutoRefresh(!autoRefresh)}
-          >
-            {autoRefresh ? "Pause" : "Resume"}
-          </button>
-        </div>
-      </div>
+    <div className="space-y-5">
+      <PageHeader
+        title="Live Activity Feed"
+        description="Real-time audit trail of all agent actions across your organization"
+        actions={
+          <>
+            {autoRefresh && (
+              <div className="live-indicator">
+                <span className="live-dot" />
+                Live
+              </div>
+            )}
+            <Button
+              variant={autoRefresh ? "success" : "outline"}
+              size="sm"
+              onClick={() => setAutoRefresh(!autoRefresh)}
+            >
+              {autoRefresh ? "Pause" : "Resume"}
+            </Button>
+          </>
+        }
+      />
 
-      <div className="search-bar">
-        <input
-          className="search-input"
-          placeholder="Search by agent, task, or tool..."
-          value={search}
-          onChange={e => setSearch(e.target.value)}
-        />
-        <select className="filter-select" value={riskFilter} onChange={e => setRiskFilter(e.target.value)}>
-          <option value="">All Risk Levels</option>
-          <option value="LOW">Low</option>
-          <option value="MEDIUM">Medium</option>
-          <option value="HIGH">High</option>
-          <option value="CRITICAL">Critical</option>
-        </select>
-        <span className="timestamp" suppressHydrationWarning>
-          {filtered.length} events{lastUpdate ? ` · Updated ${formatClock(lastUpdate)}` : ""}
-        </span>
-      </div>
-
-      {error && (
+      {errorMessage && (
         <div
           role="alert"
-          style={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            gap: 12,
-            flexWrap: "wrap",
-            padding: "12px 16px",
-            marginBottom: 16,
-            borderRadius: 10,
-            background: "rgba(255, 59, 92, 0.1)",
-            border: "1px solid rgba(255, 59, 92, 0.35)",
-            color: "var(--text-primary)",
-            fontSize: 13,
-          }}
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-500/35 bg-red-500/10 px-4 py-3 text-[13px] text-[var(--text-primary)]"
         >
-          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            <AlertTriangle style={{ width: 16, height: 16, color: "var(--accent-red)", flexShrink: 0 }} />
-            <span>Unable to load events: {error}</span>
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="h-4 w-4 shrink-0 text-red-400" />
+            <span>Unable to load events: {errorMessage}</span>
           </div>
-          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            <button
-              className="btn btn-secondary btn-sm"
-              onClick={() => { setLoading(true); reload(); }}
-              style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
-            >
-              <RefreshCw style={{ width: 13, height: 13 }} /> Retry
-            </button>
-            {/auth|token|login/i.test(error) && (
-              <Link href="/login" className="btn btn-primary btn-sm">Sign in</Link>
+          <div className="flex items-center gap-2">
+            <Button variant="secondary" size="sm" onClick={() => refetch()}>
+              <RefreshCw className="h-3.5 w-3.5" /> Retry
+            </Button>
+            {/auth|token|login/i.test(errorMessage) && (
+              <Link href="/login">
+                <Button size="sm">Sign in</Button>
+              </Link>
             )}
           </div>
         </div>
       )}
 
-      <div className="data-table-wrapper">
-        <table className="data-table">
-          <thead>
-            <tr>
-              <th>Timestamp</th>
-              <th>Agent</th>
-              <th>Task</th>
-              <th>Tool</th>
-              <th>Confidence</th>
-              <th>Duration</th>
-              <th>Tokens</th>
-              <th>Risk</th>
-              <th>HITL</th>
-            </tr>
-          </thead>
-          <tbody>
-            {loading ? (
-              [...Array(10)].map((_, i) => <tr key={i}><td colSpan={9}><div className="loading-shimmer" /></td></tr>)
-            ) : filtered.length === 0 ? (
-              <tr><td colSpan={9} style={{ textAlign: "center", padding: 40, color: "var(--text-muted)" }}>
-                {error
-                  ? "Events could not be loaded. Click Retry above or sign in again."
-                  : search || riskFilter
-                  ? "No events match your filters"
-                  : "No events recorded yet"}
-              </td></tr>
-            ) : filtered.map(e => (
-              <tr key={e.event_id}>
-                <td className="timestamp">{formatTime(e.timestamp)}</td>
-                <td className="cell-primary">{e.agent_name}</td>
-                <td style={{ maxWidth: 300, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{e.task_description}</td>
-                <td><code style={{ fontSize: 11, padding: "2px 6px", borderRadius: 4, background: "var(--bg-secondary)", color: "var(--accent-cyan)" }}>{e.tool_used}</code></td>
-                <td>
-                  <span style={{
-                    fontWeight: 700,
-                    color: e.confidence_score >= 0.8 ? "var(--accent-green)" : e.confidence_score >= 0.6 ? "var(--accent-yellow)" : "var(--accent-red)",
-                  }}>
-                    {(e.confidence_score * 100).toFixed(0)}%
-                  </span>
-                </td>
-                <td style={{ fontVariantNumeric: "tabular-nums", fontSize: 12 }}>{e.duration_ms}ms</td>
-                <td style={{ fontVariantNumeric: "tabular-nums", fontSize: 12 }}>{e.token_cost.toLocaleString()}</td>
-                <td><span className={`badge badge-${e.risk_level.toLowerCase()}`}>{e.risk_level}</span></td>
-                <td>{e.human_in_loop && <span className="badge badge-hitl">HITL</span>}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+      {isLoading ? (
+        <div className="space-y-2">
+          {[...Array(8)].map((_, i) => (
+            <Skeleton key={i} className="h-10 w-full" />
+          ))}
+        </div>
+      ) : (
+        <DataTable
+          columns={columns}
+          data={filtered}
+          pageSize={25}
+          searchPlaceholder="Search by agent, task, or tool..."
+          emptyMessage={
+            errorMessage
+              ? "Events could not be loaded. Click Retry above or sign in again."
+              : "No events match your filters."
+          }
+          toolbarExtra={
+            <>
+              <Select
+                className="w-40"
+                value={riskFilter}
+                onChange={(e) => setRiskFilter(e.target.value)}
+                aria-label="Filter by risk level"
+              >
+                <option value="">All Risk Levels</option>
+                <option value="LOW">Low</option>
+                <option value="MEDIUM">Medium</option>
+                <option value="HIGH">High</option>
+                <option value="CRITICAL">Critical</option>
+              </Select>
+              <span className="timestamp" suppressHydrationWarning>
+                {filtered.length} events{lastUpdatedText ? ` · Updated ${lastUpdatedText}` : ""}
+              </span>
+            </>
+          }
+        />
+      )}
     </div>
   );
 }

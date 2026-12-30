@@ -830,6 +830,36 @@ export const workloadApi = {
     }),
 };
 
+// ── Stripe Billing ──
+
+export interface BillingStatus {
+  configured: boolean;
+  webhook_configured: boolean;
+  plan: string;
+  billing_status: string;
+  max_agents: number;
+  max_members: number;
+  agent_count: number;
+  member_count: number;
+  has_customer: boolean;
+  prices_configured: { pro: boolean; enterprise: boolean };
+  plans: Record<string, { max_agents: number; max_members: number }>;
+}
+
+export const billingApi = {
+  getStatus: () => fetchAPI<BillingStatus>("/api/billing/status"),
+  createCheckout: (plan: "pro" | "enterprise") =>
+    fetchAPI<{ checkout_url: string; session_id: string }>("/api/billing/checkout", {
+      method: "POST",
+      body: JSON.stringify({ plan }),
+    }),
+  createPortal: () =>
+    fetchAPI<{ portal_url: string }>("/api/billing/portal", {
+      method: "POST",
+      body: JSON.stringify({}),
+    }),
+};
+
 // ── WebSocket URL ──
 const WS_BASE = DIRECT_API_BASE.replace("https://", "wss://").replace("http://", "ws://") + "/ws/events";
 export const WS_URL = WS_BASE;
