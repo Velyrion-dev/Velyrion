@@ -62,6 +62,7 @@ jobs:
           --health-retries 5
     env:
       DATABASE_URL: postgresql+asyncpg://velyrion:velyrion_ci_password@localhost:5432/velyrion_ci
+      DB_NULL_POOL: "1"
       ENV: production
       JWT_SECRET: ci-postgres-secret-key-minimum-32-characters!!
     defaults:
