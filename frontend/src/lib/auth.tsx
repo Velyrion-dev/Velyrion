@@ -26,6 +26,8 @@ interface AuthContextType {
   user: UserData | null;
   isLoading: boolean;
   isAuthenticated: boolean;
+  suspendedNotice: string | null;
+  clearSuspension: () => void;
   login: (email: string, password: string) => Promise<void>;
   signup: (name: string, email: string, password: string) => Promise<void>;
   googleLogin: (credential: string) => Promise<void>;
@@ -97,6 +99,9 @@ async function authFetchWithToken(path: string, options: RequestInit = {}) {
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<UserData | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [suspendedNotice, setSuspendedNotice] = useState<string | null>(null);
+
+  const clearSuspension = useCallback(() => setSuspendedNotice(null), []);
 
   const saveTokens = (accessToken: string, refreshToken: string, userData: UserData) => {
     localStorage.setItem("velyrion_access_token", accessToken);
@@ -158,6 +163,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         // Only refresh & potentially clear tokens when the server actually rejected our JWT with 401
         if (err instanceof AuthHttpError && err.status === 401) {
           await tryRefresh();
+        } else if (
+          err instanceof AuthHttpError &&
+          err.status === 403 &&
+          (err.message.startsWith("Account suspended") || err.message.startsWith("Organization suspended"))
+        ) {
+          setSuspendedNotice(err.message);
         }
       }
 
@@ -165,6 +176,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
     init();
   }, [tryRefresh]);
+
+  // Listen for mid-session 403 suspension events from any API call
+  useEffect(() => {
+    const handler = (ev: Event) => {
+      const detail = (ev as CustomEvent<string>).detail;
+      if (detail) setSuspendedNotice(detail);
+    };
+    window.addEventListener("velyrion:suspended", handler);
+    return () => window.removeEventListener("velyrion:suspended", handler);
+  }, []);
 
   // Auto-refresh token before expiry (every 12 min)
   useEffect(() => {
@@ -210,6 +231,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       } catch { /* ignore logout errors */ }
     }
     clearTokens();
+    setSuspendedNotice(null);
   };
 
   const refreshUser = async () => {
@@ -221,7 +243,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   return (
-    <AuthContext.Provider value={{ user, isLoading, isAuthenticated: !!user, login, signup, googleLogin, logout, refreshUser }}>
+    <AuthContext.Provider value={{ user, isLoading, isAuthenticated: !!user, suspendedNotice, clearSuspension, login, signup, googleLogin, logout, refreshUser }}>
       {children}
     </AuthContext.Provider>
   );

@@ -131,19 +131,49 @@ def test_p0_plan_lockdown_lifecycle_controls_and_audit_trail():
             r_remove = await client.delete(f"/api/admin/orgs/{cust_org_id}/members/{orphan_id}", headers=admin_hdr)
             assert r_remove.status_code == 200
 
-            # 8. Every mutation recorded in immutable PlatformAuditLog
+            # 8. Individual session & API-key inspection + single-item revocation (no raw secrets leaked)
+            r_sess_list = await client.get(f"/api/admin/users/{cust_id}/sessions", headers=admin_hdr)
+            assert r_sess_list.status_code == 200 and len(r_sess_list.json()) >= 1
+            assert "token" not in r_sess_list.json()[0]
+            tid = r_sess_list.json()[0]["token_id"]
+            assert (await client.delete(f"/api/admin/users/{cust_id}/sessions/{tid}", headers=admin_hdr)).status_code == 200
+
+            r_key2 = await client.post("/api/api-keys", headers=cust_hdr, json={"name": "Single Revoke Key"})
+            assert r_key2.status_code == 201
+            k2_id = r_key2.json()["key_id"]
+            r_klist = await client.get(f"/api/admin/orgs/{cust_org_id}/api-keys", headers=admin_hdr)
+            assert r_klist.status_code == 200 and any(k["key_id"] == k2_id for k in r_klist.json())
+            assert all("key_hash" not in k and "secret_key" not in k for k in r_klist.json())
+            assert (await client.delete(f"/api/admin/orgs/{cust_org_id}/api-keys/{k2_id}", headers=admin_hdr)).status_code == 200
+
+            # 9. Soft-delete (archive) hides org by default, blocks access, restores cleanly, then permanent purge removes row
+            r_arch = await client.delete(f"/api/admin/orgs/{cust_org_id}", headers=admin_hdr)
+            assert r_arch.status_code == 200 and r_arch.json()["archived"] is True
+            assert all(o["org_id"] != cust_org_id for o in (await client.get("/api/admin/orgs", headers=admin_hdr)).json())
+            assert any(o["org_id"] == cust_org_id and o["deleted_at"] for o in (await client.get("/api/admin/orgs?include_deleted=true", headers=admin_hdr)).json())
+            assert (await client.post(f"/api/admin/orgs/{cust_org_id}/restore", headers=admin_hdr)).status_code == 200
+            assert any(o["org_id"] == cust_org_id and not o["deleted_at"] for o in (await client.get("/api/admin/orgs", headers=admin_hdr)).json())
+            assert (await client.delete(f"/api/admin/orgs/{cust_org_id}?permanent=true", headers=admin_hdr)).status_code == 200
+            assert all(o["org_id"] != cust_org_id for o in (await client.get("/api/admin/orgs?include_deleted=true", headers=admin_hdr)).json())
+
+            # 10. Every mutation recorded in immutable PlatformAuditLog
             r_log = await client.get("/api/admin/platform-audit-log?limit=50", headers=admin_hdr)
             assert r_log.status_code == 200
             actions = {entry["action"] for entry in r_log.json()}
             for expected in (
                 "USER_REVOKE_SESSIONS",
+                "USER_REVOKE_SESSION",
                 "USER_SUSPEND",
                 "USER_REACTIVATE",
                 "ORG_SUSPEND",
                 "ORG_REACTIVATE",
                 "ORG_REVOKE_KEYS",
+                "ORG_REVOKE_KEY",
                 "ORG_MEMBER_SET_ROLE",
                 "ORG_MEMBER_REMOVE",
+                "ORG_ARCHIVE",
+                "ORG_RESTORE",
+                "ORG_DELETE",
             ):
                 assert expected in actions, f"Missing {expected} in {actions}"
 
