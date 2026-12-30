@@ -47,7 +47,7 @@ async def get_approval_status(
     db: AsyncSession = Depends(get_db),
 ):
     """Agent- and operator-callable HITL approval status polling endpoint (x-api-key, workload JWT, or Bearer user JWT)."""
-    caller_org_id = await resolve_sdk_org_id(request, db)
+    caller_org_id = await resolve_sdk_org_id(request, db, required_scope="approvals:read")
     caller_user: User | None = None
     if not caller_org_id:
         auth_hdr = request.headers.get("authorization", "").strip()

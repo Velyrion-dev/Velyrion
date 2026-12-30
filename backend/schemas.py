@@ -69,6 +69,7 @@ class EventCreate(BaseModel):
     token_cost: int = 0
     compute_cost_usd: float = 0.0
     human_in_loop: bool = False
+    idempotency_key: Optional[str] = Field(None, max_length=128)
 
 
 class EventResponse(BaseModel):
@@ -90,6 +91,8 @@ class EventResponse(BaseModel):
     approval_status: Optional[str] = None
     decision_receipt: Optional[str] = None
     redacted_fields: list[str] = []
+    idempotency_key: Optional[str] = None
+    idempotent_replay: bool = False
 
     class Config:
         from_attributes = True

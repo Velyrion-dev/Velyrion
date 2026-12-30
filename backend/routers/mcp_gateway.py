@@ -148,7 +148,7 @@ async def mcp_jsonrpc_gateway(
     Enforces agent identity, server allowlists, injection firewall, secret redaction,
     audit hash chaining, and Ed25519 decision receipts before tool dispatch.
     """
-    caller_org_id, caller_user = await _authorize_event_ingestion(request, db)
+    caller_org_id, caller_user = await _authorize_event_ingestion(request, db, required_scope="mcp:invoke")
 
     if req.method == "tools/list":
         srv = await db.get(McpServer, req.server_id) if req.server_id else None

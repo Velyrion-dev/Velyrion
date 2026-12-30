@@ -23,6 +23,14 @@ const nextConfig: NextConfig = {
     NEXT_PUBLIC_API_URL: resolvedApiUrl,
     NEXT_PUBLIC_HIDE_DEMO: resolvedHideDemo,
   },
+  async rewrites() {
+    return [
+      {
+        source: "/backend-api/:path*",
+        destination: `${resolvedApiUrl.replace(/\/$/, "")}/:path*`,
+      },
+    ];
+  },
   turbopack: {
     root: path.resolve(__dirname),
   },

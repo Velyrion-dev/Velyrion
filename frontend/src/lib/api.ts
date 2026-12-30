@@ -1,60 +1,48 @@
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || "https://velyrion.onrender.com";
+const DIRECT_API_BASE = process.env.NEXT_PUBLIC_API_URL || "https://velyrion.onrender.com";
+// Route browser requests through Next.js same-origin rewrite so HttpOnly SameSite=Lax cookies
+// remain strictly first-party with zero third-party cookie blocking.
+const API_BASE = typeof window !== "undefined" ? "/backend-api" : DIRECT_API_BASE;
 
-function getToken(): string | null {
-  if (typeof window === "undefined") return null;
-  return localStorage.getItem("velyrion_access_token");
+const _MUTATING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+
+export function getCsrfToken(): string | null {
+  if (typeof document === "undefined") return null;
+  const match = document.cookie.match(/(?:^|;\s*)velyrion_csrf=([^;]+)/);
+  return match ? decodeURIComponent(match[1]) : null;
+}
+
+function getLegacyToken(): string | null {
+  return null;
 }
 
 export type RefreshResult =
-  | { status: "refreshed"; accessToken: string; user?: unknown }
+  | { status: "refreshed"; user?: unknown }
   | { status: "invalid" }
   | { status: "transient_error" };
 
 let activeRefreshPromise: Promise<RefreshResult> | null = null;
 
-async function performTokenRefresh(tokenAtStart: string): Promise<RefreshResult> {
-  // Another tab or caller may already have rotated tokens while we waited for the lock.
-  const latestRefresh = localStorage.getItem("velyrion_refresh_token");
-  const latestAccess = localStorage.getItem("velyrion_access_token");
-  if (!latestRefresh) return { status: "invalid" };
-  if (latestRefresh !== tokenAtStart && latestAccess) {
-    let parsedUser: unknown;
-    try {
-      const rawUser = localStorage.getItem("velyrion_user");
-      if (rawUser) parsedUser = JSON.parse(rawUser);
-    } catch { /* ignore */ }
-    return { status: "refreshed", accessToken: latestAccess, user: parsedUser };
-  }
-
+async function performTokenRefresh(): Promise<RefreshResult> {
   try {
     const refreshSignal = typeof AbortSignal !== "undefined" && "timeout" in AbortSignal
       ? AbortSignal.timeout(15000)
       : undefined;
+    const headers: Record<string, string> = { "Content-Type": "application/json" };
+    const csrf = getCsrfToken();
+    if (csrf) headers["X-CSRF-Token"] = csrf;
     const refreshRes = await fetch(`${API_BASE}/api/auth/refresh`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ refresh_token: latestRefresh }),
+      headers,
+      credentials: "include",
+      body: JSON.stringify({}),
       signal: refreshSignal,
     });
     if (refreshRes.ok) {
       const data = await refreshRes.json();
-      localStorage.setItem("velyrion_access_token", data.access_token);
-      localStorage.setItem("velyrion_refresh_token", data.refresh_token);
       if (data.user) localStorage.setItem("velyrion_user", JSON.stringify(data.user));
-      return { status: "refreshed", accessToken: data.access_token, user: data.user };
+      return { status: "refreshed", user: data.user };
     }
     if (refreshRes.status === 401 || refreshRes.status === 403) {
-      // Re-check once in case a concurrent tab rotated right before our request hit the DB.
-      const afterRefresh = localStorage.getItem("velyrion_refresh_token");
-      const afterAccess = localStorage.getItem("velyrion_access_token");
-      if (afterRefresh && afterRefresh !== latestRefresh && afterAccess) {
-        let parsedUser: unknown;
-        try {
-          const rawUser = localStorage.getItem("velyrion_user");
-          if (rawUser) parsedUser = JSON.parse(rawUser);
-        } catch { /* ignore */ }
-        return { status: "refreshed", accessToken: afterAccess, user: parsedUser };
-      }
       return { status: "invalid" };
     }
     return { status: "transient_error" };
@@ -64,25 +52,21 @@ async function performTokenRefresh(tokenAtStart: string): Promise<RefreshResult>
 }
 
 /**
- * Single-flight, cross-tab safe token refresh shared by API requests and AuthProvider.
- * Never wipes localStorage on transient network/5xx errors.
+ * Single-flight, cross-tab safe cookie session refresh shared by API requests and AuthProvider.
+ * Uses HttpOnly cookies (no raw JWTs stored in localStorage) and never wipes state on 5xx/timeouts.
  */
 export function refreshSessionTokens(): Promise<RefreshResult> {
   if (typeof window === "undefined") {
     return Promise.resolve({ status: "transient_error" });
-  }
-  const tokenAtStart = localStorage.getItem("velyrion_refresh_token");
-  if (!tokenAtStart) {
-    return Promise.resolve({ status: "invalid" });
   }
   if (activeRefreshPromise) return activeRefreshPromise;
 
   const run = async (): Promise<RefreshResult> => {
     const locks = typeof navigator !== "undefined" ? (navigator as Navigator & { locks?: LockManager }).locks : undefined;
     if (locks?.request) {
-      return locks.request("velyrion_auth_refresh", () => performTokenRefresh(tokenAtStart));
+      return locks.request("velyrion_auth_refresh", () => performTokenRefresh());
     }
-    return performTokenRefresh(tokenAtStart);
+    return performTokenRefresh();
   };
 
   activeRefreshPromise = run().finally(() => {
@@ -91,19 +75,32 @@ export function refreshSessionTokens(): Promise<RefreshResult> {
   return activeRefreshPromise;
 }
 
+export async function getWsTicket(): Promise<string | null> {
+  try {
+    const data = await fetchAPI<{ token: string; expires_in: number }>("/api/auth/ws-token");
+    return data.token || null;
+  } catch {
+    return null;
+  }
+}
+
 async function fetchAPI<T>(path: string, options?: RequestInit, isRetry = false): Promise<T> {
-  const token = getToken();
+  const method = (options?.method || "GET").toUpperCase();
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
     ...(options?.headers as Record<string, string> || {}),
   };
-  if (token) headers["Authorization"] = `Bearer ${token}`;
+  if (_MUTATING_METHODS.has(method)) {
+    const csrf = getCsrfToken();
+    if (csrf) headers["X-CSRF-Token"] = csrf;
+  }
 
   const signal = options?.signal ?? (typeof AbortSignal !== "undefined" && "timeout" in AbortSignal ? AbortSignal.timeout(15000) : undefined);
 
   const res = await fetch(`${API_BASE}${path}`, {
     ...options,
     headers,
+    credentials: "include",
     signal,
   });
 
@@ -678,6 +675,8 @@ export interface ApiKeyItem {
   key_id: string;
   name: string;
   key_prefix: string;
+  scopes: string[];
+  expires_at: string | null;
   active: boolean;
   last_used_at: string | null;
   created_at: string;
@@ -703,14 +702,36 @@ export const authProfileApi = {
       method: "POST",
       body: JSON.stringify({ token, new_password }),
     }),
+  sendVerification: () =>
+    fetchAPI<{ message: string }>("/api/auth/send-verification", { method: "POST" }),
+  verifyEmail: (token: string) =>
+    fetchAPI<{ message: string }>("/api/auth/verify-email", {
+      method: "POST",
+      body: JSON.stringify({ token }),
+    }),
+};
+
+export const mfaApi = {
+  setup: () =>
+    fetchAPI<{ secret: string; otpauth_uri: string }>("/api/auth/mfa/setup", { method: "POST" }),
+  enable: (code: string) =>
+    fetchAPI<{ message: string; backup_codes: string[] }>("/api/auth/mfa/enable", {
+      method: "POST",
+      body: JSON.stringify({ code }),
+    }),
+  disable: (password: string, code: string) =>
+    fetchAPI<{ message: string }>("/api/auth/mfa/disable", {
+      method: "POST",
+      body: JSON.stringify({ password, code }),
+    }),
 };
 
 export const apiKeysApi = {
   list: () => fetchAPI<ApiKeyItem[]>("/api/api-keys"),
-  create: (name: string) =>
+  create: (name: string, scopes: string[] = ["*"], expires_in_days?: number) =>
     fetchAPI<ApiKeyCreated>("/api/api-keys", {
       method: "POST",
-      body: JSON.stringify({ name }),
+      body: JSON.stringify({ name, scopes, expires_in_days: expires_in_days || undefined }),
     }),
   revoke: (keyId: string) =>
     fetchAPI<{ message: string; key_id: string }>(`/api/api-keys/${keyId}`, {
@@ -810,12 +831,12 @@ export const workloadApi = {
 };
 
 // ── WebSocket URL ──
-const WS_BASE = API_BASE.replace("https://", "wss://").replace("http://", "ws://") + "/ws/events";
+const WS_BASE = DIRECT_API_BASE.replace("https://", "wss://").replace("http://", "ws://") + "/ws/events";
 export const WS_URL = WS_BASE;
 
-/** Get authenticated WebSocket URL (appends ?token=JWT) */
-export function getAuthenticatedWsUrl(): string {
-  const token = getToken();
+/** Build authenticated WebSocket URL from a short-lived ticket from getWsTicket(). */
+export function getAuthenticatedWsUrl(ticket?: string | null): string {
+  const token = ticket || getLegacyToken();
   if (!token) return WS_BASE;
   return `${WS_BASE}?token=${encodeURIComponent(token)}`;
 }
