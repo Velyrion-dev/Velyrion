@@ -43,9 +43,9 @@ def test_alembic_revision_chain_is_valid():
     cfg.set_main_option("script_location", str(BACKEND_DIR / "migrations"))
     script = ScriptDirectory.from_config(cfg)
     heads = script.get_heads()
-    assert heads == ["0002_p1_columns"]
+    assert heads == ["0003_p2_billing"]
     revs = [r.revision for r in script.walk_revisions()]
-    assert "0001_baseline_schema" in revs and "0002_p1_columns" in revs
+    assert "0001_baseline_schema" in revs and "0002_p1_columns" in revs and "0003_p2_billing" in revs
 
 
 def test_trusted_proxy_ip_and_strict_auth_rate_limits():

@@ -13,7 +13,7 @@ router = APIRouter(prefix="/api/behavioral-dna", tags=["behavioral-dna"])
 
 
 def generate_fingerprint(agent_id: str, agent_name: str, department: str) -> str:
-    seed = hashlib.md5(agent_id.encode()).hexdigest()
+    seed = hashlib.sha256(agent_id.encode("utf-8")).hexdigest()
     prefix = agent_name[:3].upper()
     mid = seed[:4].upper()
     dept = (department or "XX")[:2].upper()

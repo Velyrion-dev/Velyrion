@@ -125,6 +125,9 @@ class Organization(Base):
     suspended_reason: Mapped[str] = mapped_column(String(255), default="")
     deleted_at: Mapped[datetime] = mapped_column(DateTime, nullable=True)
     deleted_by: Mapped[str] = mapped_column(String(64), nullable=True)
+    stripe_customer_id: Mapped[str] = mapped_column(String(128), nullable=True, index=True)
+    stripe_subscription_id: Mapped[str] = mapped_column(String(128), nullable=True, index=True)
+    billing_status: Mapped[str] = mapped_column(String(32), default="none")  # none, active, past_due, canceled
     created_by: Mapped[str] = mapped_column(String(64), nullable=False)  # User.user_id of creator
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
 

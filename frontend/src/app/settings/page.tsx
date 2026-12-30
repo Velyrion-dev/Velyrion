@@ -3,8 +3,11 @@ import React, { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
 import { useAuth, usePermissions } from "@/lib/auth";
 import { getInitials } from "@/lib/format";
-import { orgApi, OrgMember, apiKeysApi, ApiKeyItem, authProfileApi, mfaApi, workloadApi, WorkloadProviderItem } from "@/lib/api";
+import { orgApi, OrgMember, apiKeysApi, ApiKeyItem, authProfileApi, mfaApi, workloadApi, WorkloadProviderItem, billingApi, type BillingStatus } from "@/lib/api";
 import { useToast } from "@/components/ToastProvider";
+import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
+import { Badge, statusBadgeVariant } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import {
   Settings,
   Key,
@@ -20,6 +23,7 @@ import {
   Save,
   Plus,
   Trash2,
+  CreditCard,
 } from "lucide-react";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || "https://velyrion.onrender.com";
@@ -46,12 +50,15 @@ export default function SettingsPage() {
   const displayRole = user?.org?.role || role;
   const { toast } = useToast();
 
-  const [activeTab, setActiveTab] = useState<"general" | "security" | "api" | "notifications" | "team">("general");
+  const [activeTab, setActiveTab] = useState<"general" | "security" | "api" | "billing" | "notifications" | "team">("general");
+  const [billing, setBilling] = useState<BillingStatus | null>(null);
+  const [loadingBilling, setLoadingBilling] = useState(false);
+  const [billingBusy, setBillingBusy] = useState(false);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
     const t = new URLSearchParams(window.location.search).get("tab");
-    if (t === "api" || t === "security" || t === "notifications" || t === "team" || t === "general") {
+    if (t === "api" || t === "security" || t === "billing" || t === "notifications" || t === "team" || t === "general") {
       setActiveTab(t);
     }
   }, []);
@@ -172,6 +179,14 @@ export default function SettingsPage() {
     if (activeTab === "api" && !isViewer) {
       loadApiKeys();
     }
+    if (activeTab === "billing") {
+      setLoadingBilling(true);
+      billingApi
+        .getStatus()
+        .then(setBilling)
+        .catch(() => setBilling(null))
+        .finally(() => setLoadingBilling(false));
+    }
     if (activeTab === "team") {
       setLoadingMembers(true);
       orgApi
@@ -278,6 +293,7 @@ export default function SettingsPage() {
     { id: "general", label: "General & Profile", icon: Settings },
     { id: "security", label: "Security & MFA", icon: Shield },
     { id: "api", label: "API Keys & Access", icon: Key },
+    { id: "billing", label: "Billing & Plans", icon: CreditCard },
     { id: "notifications", label: "Notification Routing", icon: Bell },
     { id: "team", label: "Team & Organization", icon: Users },
   ];
@@ -298,7 +314,7 @@ export default function SettingsPage() {
               <button
                 key={t.id}
                 className={`set-tab ${activeTab === t.id ? "active" : ""}`}
-                onClick={() => setActiveTab(t.id as "general" | "api" | "notifications" | "team")}
+                onClick={() => setActiveTab(t.id as "general" | "security" | "api" | "billing" | "notifications" | "team")}
                 style={{ display: "flex", alignItems: "center", gap: 10 }}
               >
                 <Icon style={{ width: 15, height: 15 }} />
@@ -902,6 +918,140 @@ export default function SettingsPage() {
                         ))}
                       </div>
                     )}
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+
+          {/* ── 2b. Billing & Plans (Stripe) ── */}
+          {activeTab === "billing" && (
+            <div className="set-section space-y-5">
+              <div>
+                <h2 className="set-section-title">Billing &amp; Subscription Plans</h2>
+                <p className="set-desc">
+                  Manage your organization&apos;s plan, agent/member quotas, and Stripe subscription. Plan upgrades apply strictly after verified Stripe webhook confirmation.
+                </p>
+              </div>
+
+              {loadingBilling ? (
+                <div className="py-8 text-center text-sm text-[var(--text-muted)]">Loading billing status...</div>
+              ) : !billing ? (
+                <Card>
+                  <CardContent className="py-6 text-sm text-[var(--text-muted)]">
+                    Join or create an organization to manage billing and plan quotas.
+                  </CardContent>
+                </Card>
+              ) : (
+                <>
+                  {!billing.configured && (
+                    <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs text-amber-300">
+                      Stripe checkout is not enabled yet on this environment. Set{" "}
+                      <code>STRIPE_SECRET_KEY</code>, <code>STRIPE_WEBHOOK_SECRET</code>,{" "}
+                      <code>STRIPE_PRICE_PRO</code>, and <code>STRIPE_PRICE_ENTERPRISE</code> to activate live self-serve upgrades.
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                    <Card>
+                      <CardHeader>
+                        <CardDescription>Current Plan</CardDescription>
+                        <CardTitle className="flex items-center gap-2 text-lg capitalize">
+                          {billing.plan}
+                          <Badge variant={statusBadgeVariant(billing.billing_status === "none" ? billing.plan : billing.billing_status)}>
+                            {billing.billing_status === "none" ? "FREE TIER" : billing.billing_status}
+                          </Badge>
+                        </CardTitle>
+                      </CardHeader>
+                    </Card>
+                    <Card>
+                      <CardHeader>
+                        <CardDescription>Agents Used</CardDescription>
+                        <CardTitle className="text-lg tabular-nums">
+                          {billing.agent_count} / {billing.max_agents}
+                        </CardTitle>
+                      </CardHeader>
+                    </Card>
+                    <Card>
+                      <CardHeader>
+                        <CardDescription>Members Used</CardDescription>
+                        <CardTitle className="text-lg tabular-nums">
+                          {billing.member_count} / {billing.max_members}
+                        </CardTitle>
+                      </CardHeader>
+                    </Card>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+                    {(["free", "pro", "enterprise"] as const).map((tier) => {
+                      const lim = billing.plans[tier] || { max_agents: 10, max_members: 5 };
+                      const isCurrent = billing.plan === tier;
+                      return (
+                        <Card key={tier} className={isCurrent ? "border-blue-500/50" : undefined}>
+                          <CardHeader>
+                            <div className="flex items-center justify-between">
+                              <CardTitle className="capitalize">{tier}</CardTitle>
+                              {isCurrent && <Badge variant="success">Active</Badge>}
+                            </div>
+                            <CardDescription>
+                              Up to {lim.max_agents} agents · {lim.max_members} members
+                            </CardDescription>
+                          </CardHeader>
+                          <CardContent>
+                            {isCurrent ? (
+                              billing.has_customer && billing.configured && isAdmin ? (
+                                <Button
+                                  variant="secondary"
+                                  size="sm"
+                                  className="w-full"
+                                  disabled={billingBusy}
+                                  onClick={async () => {
+                                    setBillingBusy(true);
+                                    try {
+                                      const { portal_url } = await billingApi.createPortal();
+                                      if (portal_url) window.location.assign(portal_url);
+                                    } catch (err: unknown) {
+                                      toast(err instanceof Error ? err.message : "Failed to open billing portal", "error");
+                                    } finally {
+                                      setBillingBusy(false);
+                                    }
+                                  }}
+                                >
+                                  Manage in Stripe Portal
+                                </Button>
+                              ) : (
+                                <Button variant="outline" size="sm" className="w-full" disabled>
+                                  Current Plan
+                                </Button>
+                              )
+                            ) : tier !== "free" && isAdmin ? (
+                              <Button
+                                size="sm"
+                                className="w-full"
+                                disabled={!billing.configured || !billing.prices_configured[tier] || billingBusy}
+                                onClick={async () => {
+                                  setBillingBusy(true);
+                                  try {
+                                    const { checkout_url } = await billingApi.createCheckout(tier);
+                                    if (checkout_url) window.location.assign(checkout_url);
+                                  } catch (err: unknown) {
+                                    toast(err instanceof Error ? err.message : "Checkout failed", "error");
+                                  } finally {
+                                    setBillingBusy(false);
+                                  }
+                                }}
+                              >
+                                {billing.configured ? `Upgrade to ${tier}` : "Stripe Not Configured"}
+                              </Button>
+                            ) : (
+                              <span className="text-xs text-[var(--text-muted)]">
+                                {tier === "free" ? "Default tier" : "Admin access required"}
+                              </span>
+                            )}
+                          </CardContent>
+                        </Card>
+                      );
+                    })}
                   </div>
                 </>
               )}
