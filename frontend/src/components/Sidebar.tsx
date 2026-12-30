@@ -56,80 +56,75 @@ interface NavSection {
 
 const PRIMARY_SECTIONS: NavSection[] = [
   {
-    title: "Telemetry & Logs",
+    title: "Overview",
     items: [
       { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
-      { href: "/live", label: "Live Telemetry", icon: Radio },
       { href: "/events", label: "Event Stream", icon: Activity },
-      { href: "/analytics", label: "Metrics & Trends", icon: BarChart3 },
+      { href: "/live", label: "Live Telemetry", icon: Radio },
     ],
   },
   {
-    title: "Fleet Management",
+    title: "Fleet & Proxy",
     items: [
       { href: "/agents", label: "Agent Fleet", icon: Bot },
       { href: "/connect", label: "Connect Agent", icon: Cpu },
-      { href: "/graph", label: "Topology Graph", icon: Network },
-      { href: "/multi-agent", label: "Multi-Agent Mesh", icon: GitFork },
-      { href: "/mcp-gateway", label: "MCP & Protocol Proxy", icon: Shield },
+      { href: "/mcp-gateway", label: "MCP Gateway", icon: Shield },
     ],
   },
   {
-    title: "Governance & Safety",
+    title: "Governance",
     items: [
-      { href: "/policies", label: "Policy Engine", icon: ShieldCheck },
+      { href: "/policies", label: "Policies", icon: ShieldCheck },
       { href: "/approvals", label: "HITL Approvals", icon: CheckCircle2 },
-      { href: "/violations", label: "Violations & Guardrails", icon: ShieldAlert },
-      { href: "/incidents", label: "Incidents & War Room", icon: AlertOctagon },
+      { href: "/violations", label: "Violations", icon: ShieldAlert },
+      { href: "/incidents", label: "Incidents", icon: AlertOctagon },
+      { href: "/replay", label: "Audit Replay", icon: History },
     ],
   },
   {
-    title: "Audit & Intelligence",
+    title: "Workspace",
     items: [
-      { href: "/governance-score", label: "Governance Score", icon: Award },
-      { href: "/regulatory", label: "Regulatory Compliance", icon: FileCheck },
-      { href: "/replay", label: "Execution Replay", icon: History },
-      { href: "/sandbox", label: "Sandbox Simulation", icon: FlaskConical },
-      { href: "/copilot", label: "Governance Copilot", icon: Sparkles },
-    ],
-  },
-  {
-    title: "Organization",
-    items: [
-      { href: "/org", label: "Organization & Teams", icon: Building2 },
-      { href: "/webhooks", label: "Webhooks & Alerts", icon: Webhook },
-      { href: "/status", label: "System Health", icon: HeartPulse },
+      { href: "/org", label: "Organization", icon: Building2 },
       { href: "/settings", label: "Settings", icon: Settings },
     ],
   },
 ];
 
-const EXTENDED_MODULES: NavItem[] = [
-  { href: "/behavioral-dna", label: "Behavioral Profiling", icon: Dna },
-  { href: "/threat-intel", label: "Threat Intelligence", icon: Zap },
+const LABS_MODULES: NavItem[] = [
+  { href: "/analytics", label: "Analytics & Trends", icon: BarChart3 },
+  { href: "/webhooks", label: "Webhooks & Alerts", icon: Webhook },
+  { href: "/graph", label: "Topology Graph", icon: Network },
+  { href: "/multi-agent", label: "Multi-Agent Mesh", icon: GitFork },
+  { href: "/governance-score", label: "Governance Score", icon: Award },
+  { href: "/regulatory", label: "Regulatory (Beta)", icon: FileCheck },
+  { href: "/sandbox", label: "Sandbox Simulation", icon: FlaskConical },
+  { href: "/copilot", label: "Query Assistant", icon: Sparkles },
+  { href: "/behavioral-dna", label: "Behavioral DNA", icon: Dna },
+  { href: "/threat-intel", label: "Threat Intel", icon: Zap },
   { href: "/forensics", label: "Trace Forensics", icon: SearchCode },
-  { href: "/cost-optimizer", label: "Token Cost Optimizer", icon: Coins },
-  { href: "/insurance-scoring", label: "Insurance Risk Model", icon: Shield },
-  { href: "/trust-registry", label: "Trust Registry", icon: ShieldCheck },
-  { href: "/trust-mesh", label: "Trust Mesh Protocol", icon: Network },
-  { href: "/oags", label: "OAGS Protocol Spec", icon: FileText },
-  { href: "/mission-control", label: "Mission Control", icon: Crosshair },
-  { href: "/leaderboard", label: "Fleet Leaderboard", icon: Trophy },
+  { href: "/cost-optimizer", label: "Cost Optimizer", icon: Coins },
   { href: "/compare", label: "Agent Comparator", icon: SlidersHorizontal },
   { href: "/heatmap", label: "Activity Heatmap", icon: Grid },
-  { href: "/admin", label: "Platform Admin", icon: Lock },
-  { href: "/docs", label: "API Documentation", icon: FileText },
+  { href: "/mission-control", label: "Mission Control", icon: Crosshair },
+  { href: "/leaderboard", label: "Leaderboard", icon: Trophy },
+  { href: "/insurance-scoring", label: "Insurance (Preview)", icon: Shield },
+  { href: "/trust-registry", label: "Trust Registry (Preview)", icon: ShieldCheck },
+  { href: "/trust-mesh", label: "Trust Mesh (Preview)", icon: Network },
+  { href: "/oags", label: "OAGS Spec (Preview)", icon: FileText },
+  { href: "/status", label: "System Health", icon: HeartPulse },
+  { href: "/docs", label: "API Docs", icon: FileText },
 ];
 
 export default function Sidebar({ className = "", onClose }: { className?: string; onClose?: () => void }) {
   const pathname = usePathname();
   const { user } = useAuth();
+  const isPlatformAdmin = user?.role === "ADMIN";
 
-  // Auto-expand specialized modules if currently on one of their pages
-  const isExtendedActive = EXTENDED_MODULES.some(
+  // Auto-expand Labs drawer if currently on one of its pages
+  const isLabsActive = LABS_MODULES.some(
     (item) => pathname === item.href || pathname.startsWith(item.href + "/")
   );
-  const [extendedOpen, setExtendedOpen] = useState(isExtendedActive);
+  const [extendedOpen, setExtendedOpen] = useState(isLabsActive);
   const [nodeHealth, setNodeHealth] = useState<{
     state: "checking" | "operational" | "degraded" | "down";
     label: string;
@@ -251,14 +246,27 @@ export default function Sidebar({ className = "", onClose }: { className?: strin
           </div>
         ))}
 
-        {/* Collapsible Extended Tools Drawer */}
+        {isPlatformAdmin && (
+          <div>
+            <div className="nav-section-label">Internal Staff</div>
+            <Link
+              href="/admin"
+              className={`nav-link ${pathname.startsWith("/admin") ? "active" : ""}`}
+            >
+              <Lock className="nav-icon" />
+              <span>Platform Admin</span>
+            </Link>
+          </div>
+        )}
+
+        {/* Collapsible Beta & Labs Drawer */}
         <button
           type="button"
           onClick={() => setExtendedOpen(!extendedOpen)}
           className="nav-special-toggle"
           aria-expanded={extendedOpen}
         >
-          <span>Extended Modules ({EXTENDED_MODULES.length})</span>
+          <span>Beta &amp; Labs ({LABS_MODULES.length})</span>
           {extendedOpen ? (
             <ChevronDown style={{ width: 14, height: 14, opacity: 0.7 }} />
           ) : (
@@ -268,7 +276,7 @@ export default function Sidebar({ className = "", onClose }: { className?: strin
 
         {extendedOpen && (
           <div style={{ marginTop: 4, display: "flex", flexDirection: "column", gap: 1 }}>
-            {EXTENDED_MODULES.map((item) => {
+            {LABS_MODULES.map((item) => {
               const Icon = item.icon;
               const isActive = pathname === item.href || pathname.startsWith(item.href + "/");
               return (

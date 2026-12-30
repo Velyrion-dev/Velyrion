@@ -332,9 +332,15 @@ async def websocket_events(websocket: WebSocket):
             return
 
         async with async_session() as db:
+            from auth import assert_user_and_org_active
             user = await db.get(User, payload["sub"])
             if not user:
                 await websocket.close(code=1008, reason="User not found")
+                return
+            try:
+                await assert_user_and_org_active(user, db)
+            except HTTPException as exc:
+                await websocket.close(code=1008, reason=str(exc.detail)[:120])
                 return
             org_id = await get_user_org_id(user, db)
             user_id = user.user_id

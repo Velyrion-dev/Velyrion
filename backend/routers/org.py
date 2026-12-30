@@ -195,14 +195,16 @@ async def update_org(
     if not org:
         raise HTTPException(404, "Organization not found")
 
+    if req.plan is not None or req.max_agents is not None or req.max_members is not None:
+        raise HTTPException(
+            403,
+            "Plan and quota limits cannot be modified by an organization owner. Contact billing or platform support.",
+        )
     if req.name is not None:
-        org.name = req.name.strip()
-    if req.plan is not None and req.plan in ("free", "pro", "enterprise"):
-        org.plan = req.plan
-    if req.max_agents is not None:
-        org.max_agents = max(1, req.max_agents)
-    if req.max_members is not None:
-        org.max_members = max(1, req.max_members)
+        trimmed = req.name.strip()
+        if len(trimmed) < 2:
+            raise HTTPException(400, "Organization name must be at least 2 characters")
+        org.name = trimmed
 
     await db.commit()
     return {"message": "Organization updated", "name": org.name, "plan": org.plan}

@@ -616,8 +616,8 @@ export const groupApi = {
 
 export const platformAdmin = {
   getStats: () => fetchAPI<{
-    total_users: number; total_orgs: number; total_agents: number;
-    active_agents: number; locked_agents: number; total_groups: number;
+    total_users: number; suspended_users: number; total_orgs: number; suspended_orgs: number;
+    total_agents: number; active_agents: number; locked_agents: number; total_groups: number;
     pending_invitations: number;
   }>("/api/admin/stats"),
   getUsers: () => fetchAPI<any[]>("/api/admin/users"),
@@ -625,14 +625,32 @@ export const platformAdmin = {
   getOrgDetail: (orgId: string) => fetchAPI<any>(`/api/admin/orgs/${orgId}`),
   updateOrg: (orgId: string, data: { plan?: string; max_agents?: number; max_members?: number }) =>
     fetchAPI<any>(`/api/admin/orgs/${orgId}`, { method: "PATCH", body: JSON.stringify(data) }),
+  suspendOrg: (orgId: string, reason = "") =>
+    fetchAPI<{ message: string }>(`/api/admin/orgs/${orgId}/suspend`, { method: "POST", body: JSON.stringify({ reason }) }),
+  unsuspendOrg: (orgId: string) =>
+    fetchAPI<{ message: string }>(`/api/admin/orgs/${orgId}/unsuspend`, { method: "POST" }),
+  revokeOrgApiKeys: (orgId: string) =>
+    fetchAPI<{ message: string; keys_revoked: number }>(`/api/admin/orgs/${orgId}/revoke-api-keys`, { method: "POST" }),
+  assignOrgMemberRole: (orgId: string, userId: string, role: string) =>
+    fetchAPI<{ message: string }>(`/api/admin/orgs/${orgId}/members/${userId}/role`, { method: "PUT", body: JSON.stringify({ role }) }),
+  removeOrgMember: (orgId: string, userId: string) =>
+    fetchAPI<{ message: string }>(`/api/admin/orgs/${orgId}/members/${userId}`, { method: "DELETE" }),
   deleteOrg: (orgId: string) =>
     fetchAPI<{ message: string }>(`/api/admin/orgs/${orgId}`, { method: "DELETE" }),
   changeUserRole: (userId: string, role: string) =>
     fetchAPI<{ message: string }>(`/api/admin/users/${userId}/role?role=${role}`, { method: "PATCH" }),
+  suspendUser: (userId: string, reason = "") =>
+    fetchAPI<{ message: string; sessions_revoked: number }>(`/api/admin/users/${userId}/suspend`, { method: "POST", body: JSON.stringify({ reason }) }),
+  unsuspendUser: (userId: string) =>
+    fetchAPI<{ message: string }>(`/api/admin/users/${userId}/unsuspend`, { method: "POST" }),
+  revokeUserSessions: (userId: string) =>
+    fetchAPI<{ message: string; sessions_revoked: number }>(`/api/admin/users/${userId}/revoke-sessions`, { method: "POST" }),
   deleteUser: (userId: string) =>
     fetchAPI<{ message: string }>(`/api/admin/users/${userId}`, { method: "DELETE" }),
   getAuditLog: (limit: number = 100) =>
     fetchAPI<any[]>(`/api/admin/audit-log?limit=${limit}`),
+  getPlatformAuditLog: (limit: number = 100) =>
+    fetchAPI<any[]>(`/api/admin/platform-audit-log?limit=${limit}`),
 };
 
 // ── Auth Profile & API Keys ──
