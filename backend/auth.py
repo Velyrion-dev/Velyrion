@@ -6,14 +6,14 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from jose import JWTError, jwt
 import bcrypt
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from database import get_db
-from models import User, UserRole, OrgMembership
+from models import User, UserRole, OrgMembership, Organization
 
 # ── Configuration ────────────────────────────────────────────────────────────
 
@@ -132,13 +132,50 @@ async def load_user_with_membership(user_id: str, db: AsyncSession) -> Optional[
     return user
 
 
+_SUSPENDED_ORG_EXEMPT_PATHS = frozenset({
+    "/api/auth/me",
+    "/api/auth/logout",
+    "/api/org/my-orgs",
+    "/api/org/switch",
+})
+
+
+async def assert_org_active(org_id: Optional[str], db: AsyncSession) -> None:
+    """Raise 403 if the given organization is suspended."""
+    if not org_id or org_id == "__legacy__":
+        return
+    org = await db.get(Organization, org_id)
+    if org and getattr(org, "is_suspended", False):
+        reason = getattr(org, "suspended_reason", "") or "Contact platform support."
+        raise HTTPException(status_code=403, detail=f"Organization suspended. {reason}")
+
+
+async def assert_user_and_org_active(user: User, db: AsyncSession, *, check_org: bool = True) -> None:
+    """Raise 403 if user is suspended, or (for non-platform-admins) their active org is suspended."""
+    if getattr(user, "is_suspended", False):
+        reason = getattr(user, "suspended_reason", "") or "Contact platform support."
+        raise HTTPException(status_code=403, detail=f"Account suspended. {reason}")
+    if not check_org:
+        return
+    user_role = user.role.value if hasattr(user.role, "value") else str(user.role)
+    if user_role == UserRole.ADMIN.value:
+        return
+    membership = getattr(user, "_prefetched_membership", None)
+    if membership is None and not getattr(user, "_prefetched_membership_loaded", False):
+        loaded = await load_user_with_membership(user.user_id, db)
+        membership = getattr(loaded, "_prefetched_membership", None) if loaded else None
+    if membership and membership.org_id:
+        await assert_org_active(membership.org_id, db)
+
+
 async def get_current_user(
+    request: Request,
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(security),
     db: AsyncSession = Depends(get_db),
 ) -> User:
     """
     FastAPI dependency: extract and validate the JWT Bearer token.
-    Returns the User object (with active OrgMembership prefetched) or raises 401.
+    Returns the User object (with active OrgMembership prefetched), or raises 401/403.
     """
     if not credentials:
         raise HTTPException(
@@ -166,7 +203,7 @@ async def get_current_user(
     user = await load_user_with_membership(user_id, db)
     if not user:
         raise HTTPException(status_code=401, detail="User not found")
-
+    await assert_user_and_org_active(user, db, check_org=request.url.path not in _SUSPENDED_ORG_EXEMPT_PATHS)
     return user
 
 
@@ -184,7 +221,10 @@ async def get_optional_user(
         user_id = payload.get("sub")
         if not user_id:
             return None
-        return await db.get(User, user_id)
+        user = await db.get(User, user_id)
+        if not user or getattr(user, "is_suspended", False):
+            return None
+        return user
     except JWTError:
         return None
 

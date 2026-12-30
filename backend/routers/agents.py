@@ -6,7 +6,7 @@ from sqlalchemy import select, func
 from database import get_db
 from models import Agent, AgentStatus, User, Organization
 from schemas import AgentCreate, AgentUpdate, AgentResponse
-from auth import get_current_user, decode_token, load_user_with_membership
+from auth import get_current_user, decode_token, load_user_with_membership, assert_org_active, assert_user_and_org_active
 from models import AgentGroupMember, AgentGroupAssignment
 from routers.user_scope import (
     get_user_org_id, get_user_agent_ids, get_admin_org_id_if_full_access, require_operator_access,
@@ -102,12 +102,15 @@ async def _resolve_agent_filter(request: Request, db: AsyncSession) -> tuple[str
     try:
         payload = decode_token(auth_hdr[7:].strip())
         if payload.get("type") == "workload" and payload.get("org_id"):
-            return str(payload["org_id"]), None
+            wl_org_id = str(payload["org_id"])
+            await assert_org_active(wl_org_id, db)
+            return wl_org_id, None
         if payload.get("type") != "access" or not payload.get("sub"):
             raise HTTPException(status_code=401, detail="Invalid token")
         user = await load_user_with_membership(payload["sub"], db)
         if not user:
             raise HTTPException(status_code=401, detail="User not found")
+        await assert_user_and_org_active(user, db)
         full_org_id = await get_admin_org_id_if_full_access(user, db)
         if full_org_id:
             return full_org_id, None

@@ -196,11 +196,17 @@ async def check_agent_status(
         auth_hdr = request.headers.get("authorization", "").strip()
         if not auth_hdr.lower().startswith("bearer "):
             raise HTTPException(status_code=401, detail="API key required for SDK heartbeat")
-        from auth import decode_token
+        from auth import decode_token, assert_user_and_org_active
         try:
             payload = decode_token(auth_hdr[7:].strip())
-            if payload.get("type") != "access":
+            if payload.get("type") != "access" or not payload.get("sub"):
                 raise HTTPException(status_code=401, detail="Invalid token")
+            user = await db.get(User, payload["sub"])
+            if not user:
+                raise HTTPException(status_code=401, detail="User not found")
+            await assert_user_and_org_active(user, db)
+        except HTTPException:
+            raise
         except Exception:
             raise HTTPException(status_code=401, detail="Invalid credentials")
 

@@ -8,7 +8,7 @@ from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from database import get_db
-from models import ApiKey, User
+from models import ApiKey, Organization, User
 from routers.user_scope import get_user_org_id, require_operator_access
 
 router = APIRouter(prefix="/api/api-keys", tags=["api-keys"])
@@ -63,6 +63,11 @@ async def resolve_sdk_org_id(request: Request, db: AsyncSession) -> str | None:
     record = result.scalar_one_or_none()
     if not record or not record.active or not secrets.compare_digest(record.key_hash, key_hash):
         raise HTTPException(status_code=401, detail="Invalid or revoked API key")
+
+    org = await db.get(Organization, record.org_id)
+    if org and getattr(org, "is_suspended", False):
+        reason = getattr(org, "suspended_reason", "") or "Contact platform support."
+        raise HTTPException(status_code=403, detail=f"Organization suspended. {reason}")
 
     record.last_used_at = datetime.utcnow()
     await db.flush()
