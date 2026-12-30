@@ -183,20 +183,19 @@ export default function Sidebar({ className = "", onClose }: { className?: strin
       {/* Brand Header */}
       <div className="sidebar-logo">
         <div className="sidebar-logo-icon">
-          <Shield style={{ width: 18, height: 18 }} />
+          <Shield className="h-[18px] w-[18px]" />
         </div>
         <div className="sidebar-logo-text">
           <h1>
             VELYRION
             <span
-              className="sidebar-logo-badge"
-              style={
+              className={`sidebar-logo-badge ${
                 process.env.NEXT_PUBLIC_APP_ENV === "uat"
-                  ? { background: "rgba(245, 158, 11, 0.18)", color: "#f59e0b", borderColor: "rgba(245, 158, 11, 0.35)" }
+                  ? "!bg-amber-500/20 !text-amber-400 !border-amber-500/35"
                   : process.env.NEXT_PUBLIC_APP_ENV === "dev"
-                  ? { background: "rgba(59, 130, 246, 0.18)", color: "#60a5fa", borderColor: "rgba(59, 130, 246, 0.35)" }
-                  : undefined
-              }
+                  ? "!bg-blue-500/20 !text-blue-400 !border-blue-500/35"
+                  : ""
+              }`}
             >
               {process.env.NEXT_PUBLIC_APP_ENV === "uat"
                 ? "UAT"
@@ -269,14 +268,14 @@ export default function Sidebar({ className = "", onClose }: { className?: strin
         >
           <span>Beta &amp; Labs ({LABS_MODULES.length})</span>
           {extendedOpen ? (
-            <ChevronDown style={{ width: 14, height: 14, opacity: 0.7 }} />
+            <ChevronDown className="h-3.5 w-3.5 opacity-70" />
           ) : (
-            <ChevronRight style={{ width: 14, height: 14, opacity: 0.7 }} />
+            <ChevronRight className="h-3.5 w-3.5 opacity-70" />
           )}
         </button>
 
         {extendedOpen && (
-          <div style={{ marginTop: 4, display: "flex", flexDirection: "column", gap: 1 }}>
+          <div className="mt-1 flex flex-col gap-0.5">
             {LABS_MODULES.map((item) => {
               const Icon = item.icon;
               const isActive = pathname === item.href || pathname.startsWith(item.href + "/");
@@ -284,11 +283,10 @@ export default function Sidebar({ className = "", onClose }: { className?: strin
                 <Link
                   key={item.href}
                   href={item.href}
-                  className={`nav-link ${isActive ? "active" : ""}`}
-                  style={{ paddingLeft: 12 }}
+                  className={`nav-link pl-3 ${isActive ? "active" : ""}`}
                 >
                   <Icon className="nav-icon" />
-                  <span style={{ fontSize: 12.5 }}>{item.label}</span>
+                  <span className="text-[12.5px]">{item.label}</span>
                 </Link>
               );
             })}
@@ -297,50 +295,35 @@ export default function Sidebar({ className = "", onClose }: { className?: strin
       </nav>
 
       {/* Footer controls */}
-      <div style={{ borderTop: "1px solid var(--border-subtle)", padding: "8px 0 0" }}>
+      <div className="border-t border-[var(--border-subtle)] pt-2">
         <UserMenu />
-        <div style={{ padding: "8px 16px", display: "flex", flexDirection: "column", gap: 6 }}>
+        <div className="flex flex-col gap-1.5 px-4 py-2">
           <ThemeToggle />
           <Link
             href="/"
-            className="btn btn-ghost btn-sm"
-            style={{ width: "100%", justifyContent: "center", fontSize: 11 }}
+            className="btn btn-ghost btn-sm w-full justify-center text-[11px]"
           >
             ← Marketing Site
           </Link>
           <Link
             href="/status"
             title={nodeHealth.checkedAt ? `Last probed at ${nodeHealth.checkedAt} — click for System Health` : "View System Health"}
-            style={{
-              fontSize: 10,
-              color:
-                nodeHealth.state === "down"
-                  ? "#ef4444"
-                  : nodeHealth.state === "degraded"
-                  ? "#f59e0b"
-                  : "var(--text-muted)",
-              display: "flex",
-              alignItems: "center",
-              gap: 6,
-              justifyContent: "center",
-              textDecoration: "none",
-            }}
+            className={`flex items-center justify-center gap-1.5 text-[10px] no-underline ${
+              nodeHealth.state === "down"
+                ? "text-red-400"
+                : nodeHealth.state === "degraded"
+                ? "text-amber-400"
+                : "text-[var(--text-muted)]"
+            }`}
           >
             <span
               className={`pulse-dot ${
                 nodeHealth.state === "operational"
                   ? "pulse-green"
                   : nodeHealth.state === "down"
-                  ? "pulse-red"
-                  : "pulse-yellow"
+                  ? "pulse-red bg-red-500"
+                  : "pulse-yellow bg-amber-500"
               }`}
-              style={
-                nodeHealth.state === "down"
-                  ? { background: "#ef4444" }
-                  : nodeHealth.state === "degraded" || nodeHealth.state === "checking"
-                  ? { background: "#f59e0b" }
-                  : undefined
-              }
             />
             <span>
               {nodeHealth.label}

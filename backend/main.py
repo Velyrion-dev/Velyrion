@@ -23,7 +23,7 @@ if SENTRY_DSN:
         dsn=SENTRY_DSN,
         traces_sample_rate=0.2,  # 20% of requests traced for performance
         profiles_sample_rate=0.1,
-        environment=os.getenv("RAILWAY_ENVIRONMENT", "production"),
+        environment=env_config.ENV_NAME,
         release=f"velyrion@3.0.0",
     )
 
@@ -33,17 +33,21 @@ from routers import auth as auth_router
 from routers import org as org_router
 from routers import platform_admin
 from routers import api_keys
-from routers import mcp_gateway, otel, well_known, workload_auth
+from routers import mcp_gateway, otel, well_known, workload_auth, billing
 from ws_manager import ws_manager
 from engines.rate_limiter import RateLimiter, resolve_client_ip
-
-# ── Structured Logging ──────────────────────────────────────────────────────────
-
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s | %(levelname)-8s | %(name)s | %(message)s",
-    datefmt="%Y-%m-%d %H:%M:%S",
+from engines.observability import (
+    alert_notifier,
+    client_ip_ctx,
+    configure_logging,
+    request_id_ctx,
+    request_method_ctx,
+    request_path_ctx,
 )
+
+# ── Structured JSON Logging ───────────────────────────────────────────────────
+
+configure_logging()
 logger = logging.getLogger("velyrion")
 
 # ── Configuration ───────────────────────────────────────────────────────────────
@@ -152,59 +156,94 @@ def _get_client_ip(request: Request) -> str:
 
 @app.middleware("http")
 async def request_middleware(request: Request, call_next):
-    # Generate request ID
+    # Generate request ID & bind structured logging context
     request_id = str(uuid.uuid4())[:8]
     start_time = time.time()
     client_ip = _get_client_ip(request)
+    tok_req = request_id_ctx.set(request_id)
+    tok_m = request_method_ctx.set(request.method)
+    tok_p = request_path_ctx.set(request.url.path)
+    tok_ip = client_ip_ctx.set(client_ip)
 
-    # Rate limiting (strict per-route limits on auth endpoints; Redis-backed when REDIS_URL is set)
-    allowed, _limit = await rate_limiter.allow(client_ip, request.url.path)
-    if not allowed:
-        logger.warning(f"[{request_id}] Rate limit exceeded for {client_ip} on {request.url.path}")
-        return JSONResponse(
-            status_code=429,
-            content={"detail": "Rate limit exceeded. Try again later."},
-        )
-
-    # Legacy global API key check (only when VELYRION_API_KEY env var is explicitly set; per-org vlr_sk_ keys are validated by api_keys router)
-    if API_KEY and request.url.path.startswith("/api/"):
-        auth_header = request.headers.get("x-api-key", "")
-        if not auth_header.startswith("vlr_sk_") and auth_header != API_KEY:
-            logger.warning(f"[{request_id}] Unauthorized API access attempt from {client_ip}")
+    try:
+        # Rate limiting (strict per-route limits on auth endpoints; Redis-backed when REDIS_URL is set)
+        allowed, _limit = await rate_limiter.allow(client_ip, request.url.path)
+        if not allowed:
+            logger.warning(
+                f"[{request_id}] Rate limit exceeded for {client_ip} on {request.url.path}",
+                extra={"event": "rate_limit_exceeded", "status": 429},
+            )
             return JSONResponse(
-                status_code=401,
-                content={"detail": "Invalid or missing API key. Set x-api-key header."},
+                status_code=429,
+                content={"detail": "Rate limit exceeded. Try again later."},
             )
 
-    # Process request
-    try:
-        response: Response = await call_next(request)
-    except Exception as exc:
+        # Legacy global API key check (only when VELYRION_API_KEY env var is explicitly set; per-org vlr_sk_ keys are validated by api_keys router)
+        if API_KEY and request.url.path.startswith("/api/"):
+            auth_header = request.headers.get("x-api-key", "")
+            if not auth_header.startswith("vlr_sk_") and auth_header != API_KEY:
+                logger.warning(
+                    f"[{request_id}] Unauthorized API access attempt from {client_ip}",
+                    extra={"event": "legacy_api_key_rejected", "status": 401},
+                )
+                return JSONResponse(
+                    status_code=401,
+                    content={"detail": "Invalid or missing API key. Set x-api-key header."},
+                )
+
+        # Process request
+        try:
+            response: Response = await call_next(request)
+        except Exception as exc:
+            duration_ms = round((time.time() - start_time) * 1000)
+            logger.error(
+                f"[{request_id}] {request.method} {request.url.path} — ERROR in {duration_ms}ms: {exc}",
+                extra={"event": "http_error", "status": 500, "duration_ms": duration_ms},
+            )
+            alert_notifier.schedule_error_alert(
+                request_id=request_id,
+                method=request.method,
+                path=request.url.path,
+                error=str(exc),
+            )
+            return JSONResponse(
+                status_code=500,
+                content={
+                    "detail": "Internal server error",
+                    "request_id": request_id,
+                },
+            )
+
+        # Log completed request
         duration_ms = round((time.time() - start_time) * 1000)
-        logger.error(f"[{request_id}] {request.method} {request.url.path} — ERROR in {duration_ms}ms: {exc}")
-        return JSONResponse(
-            status_code=500,
-            content={
-                "detail": "Internal server error",
-                "request_id": request_id,
-            },
+        log_fn = logger.info if response.status_code < 400 else logger.warning
+        log_fn(
+            f"[{request_id}] {request.method} {request.url.path} → {response.status_code} ({duration_ms}ms)",
+            extra={"event": "http_request", "status": response.status_code, "duration_ms": duration_ms},
         )
+        if response.status_code >= 500:
+            alert_notifier.schedule_error_alert(
+                request_id=request_id,
+                method=request.method,
+                path=request.url.path,
+                error=f"HTTP {response.status_code}",
+            )
 
-    # Log completed request
-    duration_ms = round((time.time() - start_time) * 1000)
-    log_fn = logger.info if response.status_code < 400 else logger.warning
-    log_fn(f"[{request_id}] {request.method} {request.url.path} → {response.status_code} ({duration_ms}ms)")
-
-    # Add response headers
-    response.headers["X-Request-ID"] = request_id
-    response.headers["X-Response-Time"] = f"{duration_ms}ms"
-    response.headers["X-Content-Type-Options"] = "nosniff"
-    response.headers["X-Frame-Options"] = "DENY"
-    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
-    if _IS_PRODUCTION:
-        response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
-    response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
-    return response
+        # Add response headers
+        response.headers["X-Request-ID"] = request_id
+        response.headers["X-Response-Time"] = f"{duration_ms}ms"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+        if _IS_PRODUCTION:
+            response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+        response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+        return response
+    finally:
+        request_id_ctx.reset(tok_req)
+        request_method_ctx.reset(tok_m)
+        request_path_ctx.reset(tok_p)
+        client_ip_ctx.reset(tok_ip)
 
 
 # ── Global Exception Handler ───────────────────────────────────────────────────
@@ -271,6 +310,7 @@ app.include_router(mcp_gateway.router)
 app.include_router(otel.router)
 app.include_router(well_known.router)
 app.include_router(workload_auth.router)
+app.include_router(billing.router)
 
 
 # ── System Endpoints ───────────────────────────────────────────────────────────
