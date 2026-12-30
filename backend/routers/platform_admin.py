@@ -94,9 +94,14 @@ async def get_platform_stats(
     suspended_users = (await db.execute(
         select(func.count()).select_from(User).where(User.is_suspended == True)
     )).scalar() or 0
-    total_orgs = (await db.execute(select(func.count()).select_from(Organization))).scalar() or 0
+    total_orgs = (await db.execute(
+        select(func.count()).select_from(Organization).where(Organization.deleted_at.is_(None))
+    )).scalar() or 0
     suspended_orgs = (await db.execute(
-        select(func.count()).select_from(Organization).where(Organization.is_suspended == True)
+        select(func.count()).select_from(Organization).where(Organization.is_suspended == True, Organization.deleted_at.is_(None))
+    )).scalar() or 0
+    archived_orgs = (await db.execute(
+        select(func.count()).select_from(Organization).where(Organization.deleted_at.is_not(None))
     )).scalar() or 0
     total_agents = (await db.execute(select(func.count()).select_from(Agent))).scalar() or 0
     total_groups = (await db.execute(select(func.count()).select_from(AgentGroup))).scalar() or 0
@@ -115,6 +120,7 @@ async def get_platform_stats(
         "suspended_users": suspended_users,
         "total_orgs": total_orgs,
         "suspended_orgs": suspended_orgs,
+        "archived_orgs": archived_orgs,
         "total_agents": total_agents,
         "active_agents": active_agents,
         "locked_agents": locked_agents,
@@ -269,6 +275,54 @@ async def unsuspend_user(
     return {"message": f"User {target.email} reactivated"}
 
 
+@router.get("/users/{user_id}/sessions")
+async def list_user_sessions(
+    user_id: str,
+    admin: User = ADMIN_DEP,
+    db: AsyncSession = Depends(get_db),
+):
+    """List active refresh-token sessions for a user (never returns raw token strings)."""
+    target = await db.get(User, user_id)
+    if not target:
+        raise HTTPException(404, "User not found")
+    rows = (await db.execute(
+        select(RefreshToken)
+        .where(RefreshToken.user_id == user_id, RefreshToken.revoked == False)
+        .order_by(RefreshToken.created_at.desc())
+    )).scalars().all()
+    return [
+        {
+            "token_id": r.token_id,
+            "created_at": r.created_at.isoformat() if r.created_at else "",
+            "expires_at": r.expires_at.isoformat() if r.expires_at else "",
+        }
+        for r in rows
+    ]
+
+
+@router.delete("/users/{user_id}/sessions/{token_id}")
+async def revoke_single_user_session(
+    user_id: str,
+    token_id: str,
+    admin: User = ADMIN_DEP,
+    db: AsyncSession = Depends(get_db),
+):
+    """Revoke one specific active refresh-token session."""
+    target = await db.get(User, user_id)
+    if not target:
+        raise HTTPException(404, "User not found")
+    row = await db.get(RefreshToken, token_id)
+    if not row or row.user_id != user_id:
+        raise HTTPException(404, "Session not found")
+    row.revoked = True
+    _record_platform_audit(
+        db, admin, "USER_REVOKE_SESSION", "user", target.user_id, target.email,
+        f"Revoked session {token_id[:8]} for {target.email}",
+    )
+    await db.commit()
+    return {"message": f"Session revoked for {target.email}", "token_id": token_id}
+
+
 @router.post("/users/{user_id}/revoke-sessions")
 async def revoke_user_sessions(
     user_id: str,
@@ -349,13 +403,15 @@ async def delete_user(
 @router.get("/orgs")
 async def list_all_orgs(
     limit: int = 200,
+    include_deleted: bool = False,
     user: User = ADMIN_DEP,
     db: AsyncSession = Depends(get_db),
 ):
     """List organizations with member/agent/group/API-key counts (batched, no N+1)."""
-    orgs = (await db.execute(
-        select(Organization).order_by(Organization.created_at.desc()).limit(min(max(limit, 1), 500))
-    )).scalars().all()
+    stmt = select(Organization).order_by(Organization.created_at.desc()).limit(min(max(limit, 1), 500))
+    if not include_deleted:
+        stmt = stmt.where(Organization.deleted_at.is_(None))
+    orgs = (await db.execute(stmt)).scalars().all()
 
     org_ids = [o.org_id for o in orgs]
     member_counts: dict[str, int] = {}
@@ -393,6 +449,7 @@ async def list_all_orgs(
             "is_suspended": bool(getattr(org, "is_suspended", False)),
             "suspended_reason": getattr(org, "suspended_reason", "") or "",
             "suspended_at": org.suspended_at.isoformat() if getattr(org, "suspended_at", None) else "",
+            "deleted_at": org.deleted_at.isoformat() if getattr(org, "deleted_at", None) else "",
             "member_count": member_counts.get(org.org_id, 0),
             "agent_count": agent_counts.get(org.org_id, 0),
             "group_count": group_counts.get(org.org_id, 0),
@@ -556,6 +613,55 @@ async def unsuspend_org(
     return {"message": f"Organization '{org.name}' reactivated"}
 
 
+@router.get("/orgs/{org_id}/api-keys")
+async def list_org_api_keys(
+    org_id: str,
+    admin: User = ADMIN_DEP,
+    db: AsyncSession = Depends(get_db),
+):
+    """List org API keys (prefix/metadata only — never returns hashes or secrets)."""
+    org = await db.get(Organization, org_id)
+    if not org:
+        raise HTTPException(404, "Organization not found")
+    rows = (await db.execute(
+        select(ApiKey).where(ApiKey.org_id == org_id).order_by(ApiKey.created_at.desc())
+    )).scalars().all()
+    return [
+        {
+            "key_id": k.key_id,
+            "name": k.name,
+            "key_prefix": k.key_prefix,
+            "active": bool(k.active),
+            "last_used_at": k.last_used_at.isoformat() if k.last_used_at else "",
+            "created_at": k.created_at.isoformat() if k.created_at else "",
+        }
+        for k in rows
+    ]
+
+
+@router.delete("/orgs/{org_id}/api-keys/{key_id}")
+async def revoke_single_org_api_key(
+    org_id: str,
+    key_id: str,
+    admin: User = ADMIN_DEP,
+    db: AsyncSession = Depends(get_db),
+):
+    """Revoke one specific API key belonging to an organization."""
+    org = await db.get(Organization, org_id)
+    if not org:
+        raise HTTPException(404, "Organization not found")
+    key = await db.get(ApiKey, key_id)
+    if not key or key.org_id != org_id:
+        raise HTTPException(404, "API key not found")
+    key.active = False
+    _record_platform_audit(
+        db, admin, "ORG_REVOKE_KEY", "org", org.org_id, org.name,
+        f"Revoked API key '{key.name}' ({key.key_prefix})",
+    )
+    await db.commit()
+    return {"message": f"API key '{key.name}' revoked", "key_id": key_id}
+
+
 @router.post("/orgs/{org_id}/revoke-api-keys")
 async def revoke_org_api_keys(
     org_id: str,
@@ -660,13 +766,41 @@ async def remove_org_member(
     return {"message": f"Removed {target_email} from '{org.name}'"}
 
 
-@router.delete("/orgs/{org_id}")
-async def delete_org(
+@router.post("/orgs/{org_id}/restore")
+async def restore_org(
     org_id: str,
     admin: User = ADMIN_DEP,
     db: AsyncSession = Depends(get_db),
 ):
-    """Delete an organization, disable its active keys/webhooks/MCP servers, and unlink agents."""
+    """Restore a soft-deleted (archived) organization."""
+    org = await db.get(Organization, org_id)
+    if not org:
+        raise HTTPException(404, "Organization not found")
+    org.deleted_at = None
+    org.deleted_by = None
+    org.is_suspended = False
+    org.suspended_at = None
+    org.suspended_reason = ""
+    _record_platform_audit(
+        db, admin, "ORG_RESTORE", "org", org.org_id, org.name,
+        f"Restored archived organization '{org.name}'",
+    )
+    await db.commit()
+    return {"message": f"Organization '{org.name}' restored"}
+
+
+@router.delete("/orgs/{org_id}")
+async def delete_org(
+    org_id: str,
+    permanent: bool = False,
+    admin: User = ADMIN_DEP,
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Archive (soft-delete) an organization by default so it can be restored during retention.
+    Always disables active API keys, webhooks, and MCP servers immediately.
+    Pass ?permanent=true only for irreversible hard purge.
+    """
     org = await db.get(Organization, org_id)
     if not org:
         raise HTTPException(404, "Organization not found")
@@ -677,6 +811,20 @@ async def delete_org(
     await db.execute(update(ApiKey).where(ApiKey.org_id == org_id).values(active=False))
     await db.execute(update(WebhookEndpoint).where(WebhookEndpoint.org_id == org_id).values(enabled=False))
     await db.execute(update(McpServer).where(McpServer.org_id == org_id).values(enabled=False))
+
+    if not permanent:
+        org.deleted_at = datetime.utcnow()
+        org.deleted_by = admin.user_id
+        org.is_suspended = True
+        org.suspended_at = org.deleted_at
+        org.suspended_reason = "Organization archived / scheduled for deletion."
+        _record_platform_audit(
+            db, admin, "ORG_ARCHIVE", "org", org_id, org_name,
+            f"Archived (soft-deleted) organization '{org_name}' (disabled API keys/webhooks/MCP servers)",
+        )
+        await db.commit()
+        logger.info(f"Platform admin {admin.email} archived org '{org_name}'")
+        return {"message": f"Organization '{org_name}' archived (recoverable)", "archived": True}
 
     groups = (await db.execute(select(AgentGroup).where(AgentGroup.org_id == org_id))).scalars().all()
     for g in groups:
@@ -697,12 +845,12 @@ async def delete_org(
 
     _record_platform_audit(
         db, admin, "ORG_DELETE", "org", org_id, org_name,
-        f"Deleted organization '{org_name}' (disabled API keys/webhooks/MCP servers, unlinked agents)",
+        f"Permanently deleted organization '{org_name}' (disabled API keys/webhooks/MCP servers, unlinked agents)",
     )
     await db.delete(org)
     await db.commit()
-    logger.info(f"Platform admin {admin.email} deleted org '{org_name}'")
-    return {"message": f"Organization '{org_name}' deleted"}
+    logger.info(f"Platform admin {admin.email} permanently deleted org '{org_name}'")
+    return {"message": f"Organization '{org_name}' permanently deleted", "archived": False}
 
 
 # ══════════════════════════════════════════════════════════════════════════════

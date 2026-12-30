@@ -120,6 +120,8 @@ class Organization(Base):
     is_suspended: Mapped[bool] = mapped_column(Boolean, default=False)
     suspended_at: Mapped[datetime] = mapped_column(DateTime, nullable=True)
     suspended_reason: Mapped[str] = mapped_column(String(255), default="")
+    deleted_at: Mapped[datetime] = mapped_column(DateTime, nullable=True)
+    deleted_by: Mapped[str] = mapped_column(String(64), nullable=True)
     created_by: Mapped[str] = mapped_column(String(64), nullable=False)  # User.user_id of creator
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
 
