@@ -186,6 +186,9 @@ async def login(req: LoginRequest, db: AsyncSession = Depends(get_db)):
     password_ok = verify_password_constant_time(req.password, user.password_hash if user else None)
     if not user or not user.password_hash or not password_ok:
         raise HTTPException(401, "Invalid email or password")
+    if getattr(user, "is_suspended", False):
+        reason = getattr(user, "suspended_reason", "") or "Contact platform support."
+        raise HTTPException(403, f"Account suspended. {reason}")
 
     # Update last login
     user.last_login = datetime.utcnow()
@@ -267,6 +270,9 @@ async def google_auth(req: GoogleAuthRequest, db: AsyncSession = Depends(get_db)
             user = result.scalar_one_or_none()
 
         if user:
+            if getattr(user, "is_suspended", False):
+                reason = getattr(user, "suspended_reason", "") or "Contact platform support."
+                raise HTTPException(403, f"Account suspended. {reason}")
             # Update Google info
             if not user.google_id:
                 user.google_id = google_id
@@ -340,6 +346,10 @@ async def refresh_token(req: RefreshRequest, db: AsyncSession = Depends(get_db))
     user = await db.get(User, user_id)
     if not user:
         raise HTTPException(401, "User not found")
+    if getattr(user, "is_suspended", False):
+        await db.commit()  # persist revocation of old token
+        reason = getattr(user, "suspended_reason", "") or "Contact platform support."
+        raise HTTPException(403, f"Account suspended. {reason}")
 
     # Create new tokens
     access, refresh, expires = _create_tokens(user)

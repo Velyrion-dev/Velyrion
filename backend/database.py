@@ -83,6 +83,12 @@ async def get_db():
 
 _COLUMN_MIGRATIONS = [
     ("users", "preferences", "JSON"),
+    ("users", "is_suspended", "BOOLEAN DEFAULT FALSE"),
+    ("users", "suspended_at", "TIMESTAMP"),
+    ("users", "suspended_reason", "VARCHAR(255) DEFAULT ''"),
+    ("organizations", "is_suspended", "BOOLEAN DEFAULT FALSE"),
+    ("organizations", "suspended_at", "TIMESTAMP"),
+    ("organizations", "suspended_reason", "VARCHAR(255) DEFAULT ''"),
     ("threat_patterns", "org_id", "VARCHAR(64)"),
     ("regulatory_assessments", "org_id", "VARCHAR(64)"),
     ("trust_agreements", "org_id", "VARCHAR(64)"),

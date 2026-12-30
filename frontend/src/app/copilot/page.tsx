@@ -68,7 +68,7 @@ export default function CopilotPage() {
   const [messages, setMessages] = useState<Message[]>([
     {
       role: "copilot",
-      content: "Hello! I am your Velyrion Fleet Governance Copilot. I analyze your agents, token budgets, policy violations, and compliance posture in real time. Ask me anything about your active fleet.",
+      content: "Hello! I am the Velyrion Fleet Query Assistant (deterministic rule-based lookups over your live agent, budget, violation, and compliance records). LLM-backed reasoning is planned for a future release.",
       timestamp: new Date().toISOString(),
     },
   ]);
@@ -110,7 +110,7 @@ export default function CopilotPage() {
         ...prev,
         {
           role: "copilot",
-          content: `Failed to query Copilot engine: ${err instanceof Error ? err.message : "Service unavailable"}`,
+          content: `Failed to query assistant: ${err instanceof Error ? err.message : "Service unavailable"}`,
           timestamp: new Date().toISOString(),
         },
       ]);
@@ -123,8 +123,8 @@ export default function CopilotPage() {
     <div className="cp-page">
       <div className="cp-header">
         <div>
-          <h1 className="lb-title">Governance AI Copilot</h1>
-          <p className="lb-subtitle">Autonomous fleet intelligence powered by real-time audit and policy metrics</p>
+          <h1 className="lb-title">Fleet Query Assistant <span style={{ fontSize: 12, fontWeight: 600, padding: "2px 8px", borderRadius: 999, background: "rgba(245,158,11,0.14)", color: "var(--accent-yellow)", verticalAlign: "middle" }}>Rule-Based Beta</span></h1>
+          <p className="lb-subtitle">Deterministic queries over live audit, budget, and policy metrics (not an LLM)</p>
         </div>
       </div>
 
@@ -141,7 +141,7 @@ export default function CopilotPage() {
               </div>
               <div className="cp-msg-body">
                 <div className="cp-msg-header">
-                  <span className="cp-msg-author">{m.role === "copilot" ? "Velyrion Copilot" : (user?.name || "You")}</span>
+                  <span className="cp-msg-author">{m.role === "copilot" ? "Query Assistant" : (user?.name || "You")}</span>
                   <span className="cp-msg-time">
                     {new Date(m.timestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
                   </span>

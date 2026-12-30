@@ -1,5 +1,6 @@
 "use client";
 import { usePathname, useRouter } from "next/navigation";
+import Link from "next/link";
 import Sidebar from "./Sidebar";
 import PublicShell from "./PublicShell";
 import { ToastProvider } from "./ToastProvider";
@@ -67,7 +68,7 @@ const KNOWN_PROTECTED_PREFIXES = [
 export default function ConditionalLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
-  const { isAuthenticated, isLoading } = useAuth();
+  const { isAuthenticated, isLoading, user } = useAuth();
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
   const isPublic = PUBLIC_PATHS.includes(pathname);
@@ -209,7 +210,39 @@ export default function ConditionalLayout({ children }: { children: React.ReactN
       </header>
       <div className={sidebarOpen ? "sidebar-overlay active" : "sidebar-overlay"} onClick={() => setSidebarOpen(false)} />
       <Sidebar className={sidebarOpen ? "open" : ""} onClose={() => setSidebarOpen(false)} />
-      <main className="main-content">{children}</main>
+      <main className="main-content">
+        {!user?.org &&
+          user?.role !== "ADMIN" &&
+          !pathname.startsWith("/org") &&
+          !pathname.startsWith("/accept-invite") &&
+          !pathname.startsWith("/settings") && (
+            <div
+              role="status"
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: 12,
+                flexWrap: "wrap",
+                padding: "12px 16px",
+                marginBottom: 20,
+                borderRadius: 10,
+                background: "rgba(59, 130, 246, 0.1)",
+                border: "1px solid rgba(59, 130, 246, 0.32)",
+                color: "var(--text-primary)",
+                fontSize: 13,
+              }}
+            >
+              <span>
+                <strong>Complete workspace setup:</strong> Your account isn&apos;t linked to an organization yet, so agents and events are empty. Create an organization or accept a team invite to get started.
+              </span>
+              <Link href="/org" className="btn btn-primary btn-sm">
+                Set up Organization →
+              </Link>
+            </div>
+          )}
+        {children}
+      </main>
     </ToastProvider>
   );
 }

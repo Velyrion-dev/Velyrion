@@ -88,6 +88,9 @@ class User(Base):
     email_verified: Mapped[bool] = mapped_column(Boolean, default=False)
     active_org_id: Mapped[str] = mapped_column(String(64), nullable=True)  # current active org for multi-org
     preferences: Mapped[dict] = mapped_column(JSON, default=dict)
+    is_suspended: Mapped[bool] = mapped_column(Boolean, default=False)
+    suspended_at: Mapped[datetime] = mapped_column(DateTime, nullable=True)
+    suspended_reason: Mapped[str] = mapped_column(String(255), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
     last_login: Mapped[datetime] = mapped_column(DateTime, nullable=True)
 
@@ -114,6 +117,9 @@ class Organization(Base):
     plan: Mapped[str] = mapped_column(String(32), default="free")  # free, pro, enterprise
     max_agents: Mapped[int] = mapped_column(Integer, default=10)
     max_members: Mapped[int] = mapped_column(Integer, default=5)
+    is_suspended: Mapped[bool] = mapped_column(Boolean, default=False)
+    suspended_at: Mapped[datetime] = mapped_column(DateTime, nullable=True)
+    suspended_reason: Mapped[str] = mapped_column(String(255), default="")
     created_by: Mapped[str] = mapped_column(String(64), nullable=False)  # User.user_id of creator
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
 
@@ -155,6 +161,21 @@ class OrgAuditLog(Base):
     target_id: Mapped[str] = mapped_column(String(64), nullable=True)  # target user/group/agent
     target_email: Mapped[str] = mapped_column(String(255), nullable=True)
     details: Mapped[str] = mapped_column(Text, default="")  # JSON or human-readable detail
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
+
+
+class PlatformAuditLog(Base):
+    """Immutable audit trail for internal platform-admin actions across users and tenants."""
+    __tablename__ = "platform_audit_logs"
+
+    log_id: Mapped[str] = mapped_column(String(64), primary_key=True, default=_uuid)
+    actor_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    actor_email: Mapped[str] = mapped_column(String(255), nullable=False)
+    action: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    target_type: Mapped[str] = mapped_column(String(32), nullable=False)  # "user" | "org"
+    target_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    target_label: Mapped[str] = mapped_column(String(255), default="")
+    details: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
 
 

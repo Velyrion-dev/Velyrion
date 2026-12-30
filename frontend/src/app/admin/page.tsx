@@ -17,6 +17,11 @@ import {
   Crown,
   Folder,
   Trash2,
+  Ban,
+  LogOut,
+  KeyRound,
+  ShieldCheck,
+  Plus,
 } from "lucide-react";
 import { useAuth } from "@/lib/auth";
 import { platformAdmin } from "@/lib/api";
@@ -24,7 +29,7 @@ import { useToast } from "@/components/ToastProvider";
 import ConfirmModal from "@/components/ConfirmModal";
 import { formatDate, formatDateTime, getInitials } from "@/lib/format";
 
-type Tab = "overview" | "users" | "orgs" | "audit";
+type Tab = "overview" | "users" | "orgs" | "platform_audit" | "org_audit";
 
 export default function PlatformAdminPage() {
   const { user } = useAuth();
@@ -33,7 +38,9 @@ export default function PlatformAdminPage() {
   const [stats, setStats] = useState<any>(null);
   const [users, setUsers] = useState<any[]>([]);
   const [orgs, setOrgs] = useState<any[]>([]);
-  const [auditLogs, setAuditLogs] = useState<any[]>([]);
+  const [platformLogs, setPlatformLogs] = useState<any[]>([]);
+  const [orgAuditLogs, setOrgAuditLogs] = useState<any[]>([]);
+  const [assignDraft, setAssignDraft] = useState<Record<string, { orgId: string; role: string }>>({});
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
   const [loading, setLoading] = useState(true);
@@ -52,11 +59,15 @@ export default function PlatformAdminPage() {
       const s = await platformAdmin.getStats();
       setStats(s);
       if (tab === "users") {
-        setUsers(await platformAdmin.getUsers());
+        const [uList, oList] = await Promise.all([platformAdmin.getUsers(), platformAdmin.getOrgs()]);
+        setUsers(uList);
+        setOrgs(oList);
       } else if (tab === "orgs") {
         setOrgs(await platformAdmin.getOrgs());
-      } else if (tab === "audit") {
-        setAuditLogs(await platformAdmin.getAuditLog(100));
+      } else if (tab === "platform_audit") {
+        setPlatformLogs(await platformAdmin.getPlatformAuditLog(100));
+      } else if (tab === "org_audit") {
+        setOrgAuditLogs(await platformAdmin.getAuditLog(100));
       }
     } catch (e: any) {
       setError(e.message || "Access denied");
@@ -93,17 +104,19 @@ export default function PlatformAdminPage() {
     { key: "overview" as Tab, label: "Overview", icon: BarChart3 },
     { key: "users" as Tab, label: "Users", icon: Users },
     { key: "orgs" as Tab, label: "Organizations", icon: Building2 },
-    { key: "audit" as Tab, label: "Audit Log", icon: FileText },
+    { key: "platform_audit" as Tab, label: "Admin Audit", icon: ShieldCheck },
+    { key: "org_audit" as Tab, label: "Tenant Audit", icon: FileText },
   ];
 
   const STAT_CARDS = stats
     ? [
         { label: "Total Users", value: stats.total_users, icon: Users, color: "var(--accent-blue)" },
+        { label: "Suspended Users", value: stats.suspended_users || 0, icon: Ban, color: "var(--accent-red)" },
         { label: "Organizations", value: stats.total_orgs, icon: Building2, color: "var(--accent-purple)" },
+        { label: "Suspended Orgs", value: stats.suspended_orgs || 0, icon: Lock, color: "var(--accent-red)" },
         { label: "Total Agents", value: stats.total_agents, icon: Bot, color: "var(--accent-green)" },
         { label: "Active Agents", value: stats.active_agents, icon: CheckCircle2, color: "var(--accent-green)" },
-        { label: "Locked Agents", value: stats.locked_agents, icon: Lock, color: "var(--accent-red)" },
-        { label: "Agent Groups", value: stats.total_groups, icon: Shield, color: "var(--accent-yellow)" },
+        { label: "Locked Agents", value: stats.locked_agents, icon: Lock, color: "var(--accent-yellow)" },
         { label: "Pending Invites", value: stats.pending_invitations, icon: AlertCircle, color: "var(--accent-cyan)" },
       ]
     : [];
@@ -124,7 +137,7 @@ export default function PlatformAdminPage() {
           Platform Admin Console
         </h1>
         <p style={{ color: "var(--text-secondary)", fontSize: 13.5, margin: 0 }}>
-          Platform-wide administration across users, organizations, groups, and agents
+          Account lifecycle, tenant suspension, session/key revocation, role assignment, and immutable admin audit trail
         </p>
       </div>
 
@@ -178,6 +191,7 @@ export default function PlatformAdminPage() {
           marginBottom: 24,
           borderBottom: "1px solid var(--border-subtle)",
           paddingBottom: 10,
+          overflowX: "auto",
         }}
       >
         {TABS.map((t) => {
@@ -199,7 +213,6 @@ export default function PlatformAdminPage() {
                 fontWeight: active ? 600 : 500,
                 cursor: "pointer",
                 fontSize: 13.5,
-                transition: "all 0.15s",
                 whiteSpace: "nowrap",
               }}
             >
@@ -222,7 +235,7 @@ export default function PlatformAdminPage() {
           <div
             style={{
               display: "grid",
-              gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))",
+              gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))",
               gap: 14,
               marginBottom: 20,
             }}
@@ -247,32 +260,16 @@ export default function PlatformAdminPage() {
             <button
               onClick={() => setTab("users")}
               className="console-card"
-              style={{
-                marginBottom: 0,
-                cursor: "pointer",
-                color: "var(--accent-blue)",
-                fontSize: 14.5,
-                fontWeight: 600,
-                textAlign: "center",
-                borderColor: "rgba(59,130,246,0.3)",
-              }}
+              style={{ marginBottom: 0, cursor: "pointer", color: "var(--accent-blue)", fontSize: 14.5, fontWeight: 600, textAlign: "center", borderColor: "rgba(59,130,246,0.3)" }}
             >
-              Manage Users →
+              Manage Users &amp; Sessions →
             </button>
             <button
               onClick={() => setTab("orgs")}
               className="console-card"
-              style={{
-                marginBottom: 0,
-                cursor: "pointer",
-                color: "var(--accent-purple)",
-                fontSize: 14.5,
-                fontWeight: 600,
-                textAlign: "center",
-                borderColor: "rgba(139,92,246,0.3)",
-              }}
+              style={{ marginBottom: 0, cursor: "pointer", color: "var(--accent-purple)", fontSize: 14.5, fontWeight: 600, textAlign: "center", borderColor: "rgba(139,92,246,0.3)" }}
             >
-              Manage Organizations →
+              Manage Organizations &amp; Keys →
             </button>
           </div>
         </div>
@@ -285,82 +282,101 @@ export default function PlatformAdminPage() {
             All Platform Users ({users.length})
           </h2>
           <div className="data-table-wrapper">
-            <table className="data-table" style={{ width: "100%", minWidth: 680 }}>
+            <table className="data-table" style={{ width: "100%", minWidth: 940 }}>
               <thead>
                 <tr>
-                  <th>Name</th>
-                  <th>Email</th>
-                  <th>Role</th>
-                  <th>Orgs</th>
-                  <th>Google</th>
+                  <th>User</th>
+                  <th>Status</th>
+                  <th>Platform Role</th>
+                  <th>Sessions</th>
+                  <th>Organizations &amp; Assignment</th>
                   <th>Verified</th>
                   <th>Created</th>
-                  <th>Actions</th>
+                  <th>Controls</th>
                 </tr>
               </thead>
               <tbody>
-                {users.map((u) => (
-                  <tr key={u.user_id}>
-                    <td>
-                      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                        {u.avatar_url ? (
-                          <img src={u.avatar_url} alt="" style={{ width: 26, height: 26, borderRadius: "50%" }} />
-                        ) : (
-                          <span
-                            style={{
-                              width: 26,
-                              height: 26,
-                              borderRadius: "50%",
-                              background: "var(--accent-blue)",
-                              display: "inline-flex",
-                              alignItems: "center",
-                              justifyContent: "center",
-                              fontSize: 11,
-                              fontWeight: 600,
-                              color: "#fff",
-                              flexShrink: 0,
-                            }}
-                          >
-                            {getInitials(u.name)}
-                          </span>
-                        )}
-                        <span style={{ color: "var(--text-primary)", fontWeight: 500, fontSize: 13 }}>
-                          {u.name}
+                {users.map((u) => {
+                  const draft = assignDraft[u.user_id] || { orgId: orgs[0]?.org_id || "", role: "VIEWER" };
+                  return (
+                    <tr key={u.user_id}>
+                      <td>
+                        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                          {u.avatar_url ? (
+                            <img src={u.avatar_url} alt="" style={{ width: 26, height: 26, borderRadius: "50%" }} />
+                          ) : (
+                            <span
+                              style={{
+                                width: 26,
+                                height: 26,
+                                borderRadius: "50%",
+                                background: "var(--accent-blue)",
+                                display: "inline-flex",
+                                alignItems: "center",
+                                justifyContent: "center",
+                                fontSize: 11,
+                                fontWeight: 600,
+                                color: "#fff",
+                                flexShrink: 0,
+                              }}
+                            >
+                              {getInitials(u.name)}
+                            </span>
+                          )}
+                          <div>
+                            <div style={{ color: "var(--text-primary)", fontWeight: 500, fontSize: 13 }}>{u.name}</div>
+                            <div style={{ color: "var(--text-muted)", fontSize: 11.5 }}>{u.email}</div>
+                          </div>
+                        </div>
+                      </td>
+                      <td>
+                        <span
+                          className="role-chip"
+                          style={{
+                            background: u.is_suspended ? "rgba(239,68,68,0.14)" : "rgba(16,185,129,0.14)",
+                            color: u.is_suspended ? "var(--accent-red)" : "var(--accent-green)",
+                            fontSize: 11,
+                          }}
+                        >
+                          {u.is_suspended ? "SUSPENDED" : "ACTIVE"}
                         </span>
-                      </div>
-                    </td>
-                    <td style={{ color: "var(--text-secondary)", fontSize: 12.5 }}>{u.email}</td>
-                    <td>
-                      <select
-                        className="console-select"
-                        value={u.role}
-                        onChange={async (e) => {
-                          if (u.user_id === user?.user_id) {
-                            toast("Cannot change your own platform role", "error");
-                            return;
-                          }
-                          try {
-                            await platformAdmin.changeUserRole(u.user_id, e.target.value);
-                            setSuccess(`Role updated for ${u.email}`);
-                            loadData();
-                          } catch (err: any) {
-                            setError(err.message);
-                          }
-                        }}
-                        style={{ padding: "4px 8px", fontSize: 12 }}
-                      >
-                        <option value="ADMIN">ADMIN</option>
-                        <option value="OPERATOR">OPERATOR</option>
-                        <option value="VIEWER">VIEWER</option>
-                      </select>
-                    </td>
-                    <td>
-                      {u.orgs?.length > 0 ? (
-                        <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
-                          {u.orgs.map((o: any) => (
+                      </td>
+                      <td>
+                        <select
+                          className="console-select"
+                          value={u.role}
+                          onChange={async (e) => {
+                            if (u.user_id === user?.user_id) {
+                              toast("Cannot change your own platform role", "error");
+                              return;
+                            }
+                            try {
+                              await platformAdmin.changeUserRole(u.user_id, e.target.value);
+                              setSuccess(`Role updated for ${u.email}`);
+                              loadData();
+                            } catch (err: any) {
+                              setError(err.message);
+                            }
+                          }}
+                          style={{ padding: "4px 8px", fontSize: 12 }}
+                        >
+                          <option value="ADMIN">ADMIN</option>
+                          <option value="OPERATOR">OPERATOR</option>
+                          <option value="VIEWER">VIEWER</option>
+                        </select>
+                      </td>
+                      <td style={{ fontVariantNumeric: "tabular-nums", fontSize: 12.5 }}>
+                        {u.active_sessions ?? 0}
+                      </td>
+                      <td>
+                        <div style={{ display: "flex", gap: 4, flexWrap: "wrap", marginBottom: 6 }}>
+                          {u.orgs?.length > 0 ? u.orgs.map((o: any) => (
                             <span
                               key={o.org_id}
                               style={{
+                                display: "inline-flex",
+                                alignItems: "center",
+                                gap: 4,
                                 padding: "2px 7px",
                                 borderRadius: 4,
                                 background: "rgba(139,92,246,0.12)",
@@ -370,60 +386,185 @@ export default function PlatformAdminPage() {
                               }}
                             >
                               {o.name} ({o.role})
+                              <button
+                                type="button"
+                                title="Remove from org"
+                                onClick={() =>
+                                  setConfirmState({
+                                    title: "Remove Org Membership",
+                                    message: `Remove ${u.email} from "${o.name}"?`,
+                                    confirmLabel: "Remove",
+                                    action: async () => {
+                                      try {
+                                        await platformAdmin.removeOrgMember(o.org_id, u.user_id);
+                                        setSuccess(`Removed ${u.email} from ${o.name}`);
+                                        loadData();
+                                      } catch (err: any) {
+                                        setError(err.message);
+                                      }
+                                    },
+                                  })
+                                }
+                                style={{ background: "none", border: "none", color: "inherit", cursor: "pointer", padding: 0, lineHeight: 1 }}
+                              >
+                                &times;
+                              </button>
                             </span>
-                          ))}
+                          )) : (
+                            <span style={{ color: "var(--accent-yellow)", fontSize: 11.5 }}>Orphan (no org)</span>
+                          )}
                         </div>
-                      ) : (
-                        <span style={{ color: "var(--text-muted)", fontSize: 12 }}>None</span>
-                      )}
-                    </td>
-                    <td style={{ textAlign: "center" }}>
-                      {u.google_id ? (
-                        <Check size={15} style={{ color: "var(--accent-green)" }} aria-label="Google linked" />
-                      ) : (
-                        <span style={{ color: "var(--text-muted)" }}>—</span>
-                      )}
-                    </td>
-                    <td style={{ textAlign: "center" }}>
-                      {u.email_verified ? (
-                        <CheckCircle2 size={15} style={{ color: "var(--accent-green)" }} aria-label="Verified" />
-                      ) : (
-                        <XCircle size={15} style={{ color: "var(--text-muted)" }} aria-label="Unverified" />
-                      )}
-                    </td>
-                    <td style={{ color: "var(--text-secondary)", fontSize: 12, whiteSpace: "nowrap" }}>
-                      {formatDate(u.created_at)}
-                    </td>
-                    <td>
-                      {u.user_id !== user?.user_id ? (
-                        <button
-                          onClick={() =>
-                            setConfirmState({
-                              title: "Delete User",
-                              message: `Permanently delete ${u.email}? This action cannot be undone.`,
-                              confirmLabel: "Delete User",
-                              action: async () => {
+                        {orgs.length > 0 && (
+                          <div style={{ display: "flex", gap: 4, alignItems: "center", flexWrap: "wrap" }}>
+                            <select
+                              className="console-select"
+                              value={draft.orgId}
+                              onChange={(e) => setAssignDraft((prev) => ({ ...prev, [u.user_id]: { ...draft, orgId: e.target.value } }))}
+                              style={{ padding: "2px 6px", fontSize: 11, maxWidth: 130 }}
+                            >
+                              {orgs.map((o) => <option key={o.org_id} value={o.org_id}>{o.name}</option>)}
+                            </select>
+                            <select
+                              className="console-select"
+                              value={draft.role}
+                              onChange={(e) => setAssignDraft((prev) => ({ ...prev, [u.user_id]: { ...draft, role: e.target.value } }))}
+                              style={{ padding: "2px 6px", fontSize: 11 }}
+                            >
+                              <option value="VIEWER">VIEWER</option>
+                              <option value="OPERATOR">OPERATOR</option>
+                              <option value="ADMIN">ADMIN</option>
+                              <option value="SUPER_ADMIN">SUPER_ADMIN</option>
+                            </select>
+                            <button
+                              type="button"
+                              className="btn btn-secondary btn-sm"
+                              style={{ padding: "2px 7px", fontSize: 11, display: "inline-flex", alignItems: "center", gap: 3 }}
+                              onClick={async () => {
+                                if (!draft.orgId) return;
                                 try {
-                                  await platformAdmin.deleteUser(u.user_id);
-                                  setSuccess(`User ${u.email} deleted`);
+                                  await platformAdmin.assignOrgMemberRole(draft.orgId, u.user_id, draft.role);
+                                  setSuccess(`Assigned ${u.email} as ${draft.role}`);
                                   loadData();
                                 } catch (err: any) {
                                   setError(err.message);
                                 }
-                              },
-                            })
-                          }
-                          className="btn btn-danger btn-sm"
-                          style={{ padding: "4px 10px", fontSize: 12 }}
-                        >
-                          Delete
-                        </button>
-                      ) : (
-                        <span style={{ color: "var(--text-muted)", fontSize: 12 }}>You</span>
-                      )}
-                    </td>
-                  </tr>
-                ))}
+                              }}
+                            >
+                              <Plus size={11} /> Assign
+                            </button>
+                          </div>
+                        )}
+                      </td>
+                      <td style={{ textAlign: "center" }}>
+                        {u.email_verified ? (
+                          <CheckCircle2 size={15} style={{ color: "var(--accent-green)" }} aria-label="Verified" />
+                        ) : (
+                          <XCircle size={15} style={{ color: "var(--text-muted)" }} aria-label="Unverified" />
+                        )}
+                        {u.google_id && <Check size={12} style={{ color: "var(--accent-cyan)", marginLeft: 4 }} aria-label="Google linked" />}
+                      </td>
+                      <td style={{ color: "var(--text-secondary)", fontSize: 12, whiteSpace: "nowrap" }}>
+                        {formatDate(u.created_at)}
+                      </td>
+                      <td>
+                        {u.user_id !== user?.user_id ? (
+                          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                            <button
+                              type="button"
+                              className="btn btn-secondary btn-sm"
+                              style={{ padding: "4px 8px", fontSize: 11.5, display: "inline-flex", alignItems: "center", gap: 4 }}
+                              onClick={() =>
+                                setConfirmState({
+                                  title: "Force Logout",
+                                  message: `Revoke all active refresh tokens for ${u.email}?`,
+                                  confirmLabel: "Revoke Sessions",
+                                  action: async () => {
+                                    try {
+                                      const res = await platformAdmin.revokeUserSessions(u.user_id);
+                                      setSuccess(res.message);
+                                      loadData();
+                                    } catch (err: any) {
+                                      setError(err.message);
+                                    }
+                                  },
+                                })
+                              }
+                            >
+                              <LogOut size={12} /> Logout
+                            </button>
+                            {u.is_suspended ? (
+                              <button
+                                type="button"
+                                className="btn btn-success btn-sm"
+                                style={{ padding: "4px 8px", fontSize: 11.5 }}
+                                onClick={async () => {
+                                  try {
+                                    await platformAdmin.unsuspendUser(u.user_id);
+                                    setSuccess(`Reactivated ${u.email}`);
+                                    loadData();
+                                  } catch (err: any) {
+                                    setError(err.message);
+                                  }
+                                }}
+                              >
+                                Reactivate
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                className="btn btn-secondary btn-sm"
+                                style={{ padding: "4px 8px", fontSize: 11.5, color: "var(--accent-yellow)" }}
+                                onClick={() =>
+                                  setConfirmState({
+                                    title: "Suspend User",
+                                    message: `Suspend ${u.email} and revoke all active sessions immediately?`,
+                                    confirmLabel: "Suspend",
+                                    action: async () => {
+                                      try {
+                                        const res = await platformAdmin.suspendUser(u.user_id, "Suspended from Platform Admin Console");
+                                        setSuccess(res.message);
+                                        loadData();
+                                      } catch (err: any) {
+                                        setError(err.message);
+                                      }
+                                    },
+                                  })
+                                }
+                              >
+                                Suspend
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setConfirmState({
+                                  title: "Delete User",
+                                  message: `Permanently delete ${u.email}? This action cannot be undone.`,
+                                  confirmLabel: "Delete User",
+                                  action: async () => {
+                                    try {
+                                      await platformAdmin.deleteUser(u.user_id);
+                                      setSuccess(`User ${u.email} deleted`);
+                                      loadData();
+                                    } catch (err: any) {
+                                      setError(err.message);
+                                    }
+                                  },
+                                })
+                              }
+                              className="btn btn-danger btn-sm"
+                              style={{ padding: "4px 8px", fontSize: 11.5 }}
+                            >
+                              Delete
+                            </button>
+                          </div>
+                        ) : (
+                          <span style={{ color: "var(--text-muted)", fontSize: 12 }}>You</span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -441,29 +582,29 @@ export default function PlatformAdminPage() {
               <div key={o.org_id} className="console-card" style={{ marginBottom: 0 }}>
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: 10 }}>
                   <div>
-                    <h3 style={{ fontSize: 16, fontWeight: 600, color: "var(--text-primary)", margin: 0 }}>
-                      {o.name}
-                    </h3>
+                    <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                      <h3 style={{ fontSize: 16, fontWeight: 600, color: "var(--text-primary)", margin: 0 }}>{o.name}</h3>
+                      <span
+                        className="role-chip"
+                        style={{
+                          background: o.is_suspended ? "rgba(239,68,68,0.14)" : "rgba(16,185,129,0.14)",
+                          color: o.is_suspended ? "var(--accent-red)" : "var(--accent-green)",
+                          fontSize: 10.5,
+                        }}
+                      >
+                        {o.is_suspended ? "SUSPENDED" : "ACTIVE"}
+                      </span>
+                    </div>
                     <div style={{ color: "var(--text-secondary)", fontSize: 12.5, marginTop: 4 }}>
                       Slug: <code>{o.slug}</code> · Owner: {o.owner_email} · Created: {formatDate(o.created_at)}
                     </div>
                   </div>
-                  <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                  <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
                     <span
                       className="role-chip"
                       style={{
-                        background:
-                          o.plan === "enterprise"
-                            ? "rgba(245,158,11,0.14)"
-                            : o.plan === "pro"
-                            ? "rgba(59,130,246,0.14)"
-                            : "var(--bg-secondary)",
-                        color:
-                          o.plan === "enterprise"
-                            ? "var(--accent-yellow)"
-                            : o.plan === "pro"
-                            ? "var(--accent-blue)"
-                            : "var(--text-secondary)",
+                        background: o.plan === "enterprise" ? "rgba(245,158,11,0.14)" : o.plan === "pro" ? "rgba(59,130,246,0.14)" : "var(--bg-secondary)",
+                        color: o.plan === "enterprise" ? "var(--accent-yellow)" : o.plan === "pro" ? "var(--accent-blue)" : "var(--text-secondary)",
                         border: "1px solid var(--border-subtle)",
                         textTransform: "uppercase",
                       }}
@@ -471,10 +612,75 @@ export default function PlatformAdminPage() {
                       {o.plan}
                     </span>
                     <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      style={{ padding: "4px 10px", fontSize: 12, display: "inline-flex", alignItems: "center", gap: 4 }}
+                      onClick={() =>
+                        setConfirmState({
+                          title: "Revoke All API Keys",
+                          message: `Disable all ${o.active_api_keys ?? 0} active API key(s) for "${o.name}"? SDK agents using them will stop authenticating immediately.`,
+                          confirmLabel: "Revoke Keys",
+                          action: async () => {
+                            try {
+                              const res = await platformAdmin.revokeOrgApiKeys(o.org_id);
+                              setSuccess(res.message);
+                              loadData();
+                            } catch (err: any) {
+                              setError(err.message);
+                            }
+                          },
+                        })
+                      }
+                    >
+                      <KeyRound size={12} /> Revoke Keys
+                    </button>
+                    {o.is_suspended ? (
+                      <button
+                        type="button"
+                        className="btn btn-success btn-sm"
+                        style={{ padding: "4px 10px", fontSize: 12 }}
+                        onClick={async () => {
+                          try {
+                            await platformAdmin.unsuspendOrg(o.org_id);
+                            setSuccess(`Org "${o.name}" reactivated`);
+                            loadData();
+                          } catch (err: any) {
+                            setError(err.message);
+                          }
+                        }}
+                      >
+                        Reactivate
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        style={{ padding: "4px 10px", fontSize: 12, color: "var(--accent-yellow)" }}
+                        onClick={() =>
+                          setConfirmState({
+                            title: "Suspend Organization",
+                            message: `Suspend "${o.name}"? All non-admin JWT sessions and SDK API keys for this org will be blocked immediately.`,
+                            confirmLabel: "Suspend Org",
+                            action: async () => {
+                              try {
+                                await platformAdmin.suspendOrg(o.org_id, "Suspended from Platform Admin Console");
+                                setSuccess(`Org "${o.name}" suspended`);
+                                loadData();
+                              } catch (err: any) {
+                                setError(err.message);
+                              }
+                            },
+                          })
+                        }
+                      >
+                        Suspend
+                      </button>
+                    )}
+                    <button
                       onClick={() =>
                         setConfirmState({
                           title: "Delete Organization",
-                          message: `Delete organization "${o.name}"? This removes all members, groups, and unlinks its agents.`,
+                          message: `Delete organization "${o.name}"? Active API keys, webhooks, and MCP servers will be disabled, and agents will be unlinked.`,
                           confirmLabel: "Delete Organization",
                           action: async () => {
                             try {
@@ -496,19 +702,14 @@ export default function PlatformAdminPage() {
                 </div>
 
                 <div style={{ display: "flex", gap: 20, marginTop: 12, flexWrap: "wrap" }}>
-                  <span style={{ fontSize: 12.5, color: "var(--accent-blue)", fontWeight: 500 }}>
-                    {o.member_count}/{o.max_members} members
-                  </span>
-                  <span style={{ fontSize: 12.5, color: "var(--accent-green)", fontWeight: 500 }}>
-                    {o.agent_count}/{o.max_agents} agents
-                  </span>
-                  <span style={{ fontSize: 12.5, color: "var(--accent-yellow)", fontWeight: 500 }}>
-                    {o.group_count} groups
-                  </span>
+                  <span style={{ fontSize: 12.5, color: "var(--accent-blue)", fontWeight: 500 }}>{o.member_count}/{o.max_members} members</span>
+                  <span style={{ fontSize: 12.5, color: "var(--accent-green)", fontWeight: 500 }}>{o.agent_count}/{o.max_agents} agents</span>
+                  <span style={{ fontSize: 12.5, color: "var(--accent-yellow)", fontWeight: 500 }}>{o.group_count} groups</span>
+                  <span style={{ fontSize: 12.5, color: "var(--accent-cyan)", fontWeight: 500 }}>{o.active_api_keys ?? 0} active API keys</span>
                 </div>
 
                 <div style={{ display: "flex", gap: 6, marginTop: 12, alignItems: "center", flexWrap: "wrap" }}>
-                  <span style={{ color: "var(--text-muted)", fontSize: 12, marginRight: 4 }}>Plan:</span>
+                  <span style={{ color: "var(--text-muted)", fontSize: 12, marginRight: 4 }}>Plan (Staff Only):</span>
                   {["free", "pro", "enterprise"].map((p) => (
                     <button
                       key={p}
@@ -534,19 +735,74 @@ export default function PlatformAdminPage() {
         </div>
       )}
 
-      {/* Audit Tab */}
-      {!loading && tab === "audit" && (
+      {/* Internal Platform Admin Audit Tab */}
+      {!loading && tab === "platform_audit" && (
         <div className="console-card">
           <h2 style={{ fontSize: 17, fontWeight: 600, color: "var(--text-primary)", margin: "0 0 16px" }}>
-            Platform-Wide Audit Log ({auditLogs.length})
+            Internal Admin Audit Trail ({platformLogs.length})
           </h2>
-          {auditLogs.length === 0 ? (
+          {platformLogs.length === 0 ? (
             <div style={{ textAlign: "center", color: "var(--text-muted)", padding: "2rem", fontSize: 13.5 }}>
-              No platform administration events recorded yet.
+              No platform-admin mutations recorded yet.
+            </div>
+          ) : (
+            <div style={{ maxHeight: 520, overflowY: "auto" }}>
+              {platformLogs.map((l) => (
+                <div
+                  key={l.log_id}
+                  style={{
+                    display: "flex",
+                    gap: 12,
+                    alignItems: "flex-start",
+                    padding: "12px 0",
+                    borderBottom: "1px solid var(--border-subtle)",
+                  }}
+                >
+                  <ShieldCheck size={15} style={{ color: "var(--accent-blue)", flexShrink: 0, marginTop: 2 }} />
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ fontSize: 13, color: "var(--text-primary)" }}>
+                      <span
+                        style={{
+                          padding: "2px 6px",
+                          borderRadius: 4,
+                          background: "rgba(59,130,246,0.12)",
+                          color: "var(--accent-blue)",
+                          fontSize: 11,
+                          marginRight: 8,
+                          fontWeight: 600,
+                        }}
+                      >
+                        {l.action}
+                      </span>
+                      <strong>{l.actor_email}</strong> — {l.details || l.action}
+                    </div>
+                    <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 2 }}>
+                      Target ({l.target_type}): {l.target_label || l.target_id}
+                    </div>
+                  </div>
+                  <span style={{ fontSize: 11.5, color: "var(--text-muted)", whiteSpace: "nowrap" }}>
+                    {formatDateTime(l.created_at)}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Tenant Org Audit Tab */}
+      {!loading && tab === "org_audit" && (
+        <div className="console-card">
+          <h2 style={{ fontSize: 17, fontWeight: 600, color: "var(--text-primary)", margin: "0 0 16px" }}>
+            Tenant Organization Audit Log ({orgAuditLogs.length})
+          </h2>
+          {orgAuditLogs.length === 0 ? (
+            <div style={{ textAlign: "center", color: "var(--text-muted)", padding: "2rem", fontSize: 13.5 }}>
+              No tenant organization events recorded yet.
             </div>
           ) : (
             <div style={{ maxHeight: 500, overflowY: "auto" }}>
-              {auditLogs.map((l) => {
+              {orgAuditLogs.map((l) => {
                 const Icon = ACTION_ICONS[l.action] || FileText;
                 return (
                   <div

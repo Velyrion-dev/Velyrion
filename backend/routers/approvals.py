@@ -58,12 +58,15 @@ async def get_approval_status(
             payload = decode_token(token)
         except Exception:
             raise HTTPException(status_code=401, detail="Invalid or expired token")
+        from auth import assert_org_active, assert_user_and_org_active
         if payload.get("type") == "workload" and payload.get("org_id"):
             caller_org_id = str(payload["org_id"])
+            await assert_org_active(caller_org_id, db)
         elif payload.get("type") == "access" and payload.get("sub"):
             caller_user = await db.get(User, payload["sub"])
             if not caller_user:
                 raise HTTPException(status_code=401, detail="User not found")
+            await assert_user_and_org_active(caller_user, db)
             caller_org_id = await get_user_org_id(caller_user, db)
         else:
             raise HTTPException(status_code=401, detail="Invalid credentials")
