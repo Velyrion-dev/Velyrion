@@ -9,7 +9,7 @@ from urllib.parse import urlparse
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException
-from jose import jwt as jose_jwt
+import jwt as pyjwt
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -185,8 +185,8 @@ async def exchange_workload_token(
         raise HTTPException(400, "org_id or org_slug is required")
 
     try:
-        unverified_claims = jose_jwt.get_unverified_claims(req.assertion)
-        unverified_hdr = jose_jwt.get_unverified_header(req.assertion)
+        unverified_claims = pyjwt.decode(req.assertion, options={"verify_signature": False})
+        unverified_hdr = pyjwt.get_unverified_header(req.assertion)
     except Exception:
         raise HTTPException(401, "Malformed workload JWT assertion")
 
@@ -218,9 +218,10 @@ async def exchange_workload_token(
         raise HTTPException(401, "No matching signing key found in OIDC JWKS")
 
     try:
-        verified = jose_jwt.decode(
+        jwk_key = pyjwt.PyJWK.from_dict(candidate_key).key
+        verified = pyjwt.decode(
             req.assertion,
-            candidate_key,
+            jwk_key,
             algorithms=["RS256", "ES256"],
             audience=provider.audience,
             issuer=provider.issuer,
@@ -235,7 +236,7 @@ async def exchange_workload_token(
 
     now = datetime.now(timezone.utc)
     expires = now + timedelta(minutes=15)
-    workload_token = jose_jwt.encode(
+    workload_token = pyjwt.encode(
         {
             "sub": sub or provider.provider_id,
             "org_id": org_id,

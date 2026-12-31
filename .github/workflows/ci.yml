@@ -99,7 +99,6 @@ jobs:
           bandit -r . -ll -x ./tests,./migrations -s B101,B608
       - name: Run pip-audit on backend dependencies
         working-directory: backend
-        continue-on-error: true
         run: pip-audit -r requirements.txt --strict
       - name: Run npm audit (high/critical prod deps)
         working-directory: frontend
