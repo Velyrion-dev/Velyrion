@@ -26,12 +26,36 @@ import {
   Archive,
   ChevronDown,
   ChevronUp,
+  X,
 } from "lucide-react";
 import { useAuth } from "@/lib/auth";
 import { platformAdmin } from "@/lib/api";
 import { useToast } from "@/components/ToastProvider";
 import ConfirmModal from "@/components/ConfirmModal";
 import { formatDate, formatDateTime, getInitials } from "@/lib/format";
+import { PageHeader } from "@/components/ui/page-header";
+import { Card, CardContent } from "@/components/ui/card";
+import { Badge, statusBadgeVariant } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Input, Select } from "@/components/ui/input";
+import { StatCard } from "@/components/ui/stat-card";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { cn } from "@/lib/utils";
 
 type Tab = "overview" | "users" | "orgs" | "platform_audit" | "org_audit";
 
@@ -54,11 +78,11 @@ export default function PlatformAdminPage() {
   const { user } = useAuth();
   const { toast } = useToast();
   const [tab, setTab] = useState<Tab>("overview");
-  const [stats, setStats] = useState<any>(null);
-  const [users, setUsers] = useState<any[]>([]);
-  const [orgs, setOrgs] = useState<any[]>([]);
-  const [platformLogs, setPlatformLogs] = useState<any[]>([]);
-  const [orgAuditLogs, setOrgAuditLogs] = useState<any[]>([]);
+  const [stats, setStats] = useState<Record<string, number> | null>(null);
+  const [users, setUsers] = useState<any[]>([]); // eslint-disable-line @typescript-eslint/no-explicit-any
+  const [orgs, setOrgs] = useState<any[]>([]); // eslint-disable-line @typescript-eslint/no-explicit-any
+  const [platformLogs, setPlatformLogs] = useState<any[]>([]); // eslint-disable-line @typescript-eslint/no-explicit-any
+  const [orgAuditLogs, setOrgAuditLogs] = useState<any[]>([]); // eslint-disable-line @typescript-eslint/no-explicit-any
   const [assignDraft, setAssignDraft] = useState<Record<string, { orgId: string; role: string }>>({});
   const [userSearch, setUserSearch] = useState("");
   const [userFilter, setUserFilter] = useState<"all" | "active" | "suspended" | "orphan">("all");
@@ -93,7 +117,7 @@ export default function PlatformAdminPage() {
     setLoading(true);
     try {
       const s = await platformAdmin.getStats();
-      setStats(s);
+      setStats(s as Record<string, number>);
       if (tab === "users") {
         const [uList, oList] = await Promise.all([platformAdmin.getUsers(), platformAdmin.getOrgs(false)]);
         setUsers(uList);
@@ -105,8 +129,8 @@ export default function PlatformAdminPage() {
       } else if (tab === "org_audit") {
         setOrgAuditLogs(await platformAdmin.getAuditLog(100));
       }
-    } catch (e: any) {
-      setError(e.message || "Access denied");
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : "Access denied");
     } finally {
       setLoading(false);
     }
@@ -136,8 +160,8 @@ export default function PlatformAdminPage() {
     try {
       const rows = await platformAdmin.getUserSessions(userId);
       setExpandedUserSessions((prev) => ({ ...prev, [userId]: rows }));
-    } catch (err: any) {
-      setError(err.message);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Failed to load sessions");
       setExpandedUserSessions((prev) => {
         const next = { ...prev };
         delete next[userId];
@@ -159,8 +183,8 @@ export default function PlatformAdminPage() {
     try {
       const rows = await platformAdmin.getOrgApiKeys(orgId);
       setExpandedOrgKeys((prev) => ({ ...prev, [orgId]: rows }));
-    } catch (err: any) {
-      setError(err.message);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Failed to load API keys");
       setExpandedOrgKeys((prev) => {
         const next = { ...prev };
         delete next[orgId];
@@ -171,11 +195,9 @@ export default function PlatformAdminPage() {
 
   if (!isAdmin) {
     return (
-      <div className="console-page" style={{ padding: "3rem", textAlign: "center" }}>
-        <h1 style={{ color: "var(--accent-red)", fontSize: "1.5rem", marginBottom: "0.75rem" }}>
-          Access Denied
-        </h1>
-        <p style={{ color: "var(--text-secondary)" }}>
+      <div className="console-page py-12 text-center">
+        <h1 className="mb-3 text-2xl font-bold text-red-400">Access Denied</h1>
+        <p className="text-sm text-[var(--text-secondary)]">
           Platform admin privileges required. Your role: <strong>{user?.role}</strong>
         </p>
       </div>
@@ -214,20 +236,20 @@ export default function PlatformAdminPage() {
     { key: "org_audit" as Tab, label: "Tenant Audit", icon: FileText },
   ];
 
-  const STAT_CARDS = stats
+  const STAT_CARDS: { label: string; value: number; icon: React.ComponentType<{ className?: string }>; accent: "blue" | "red" | "purple" | "yellow" | "green" | "cyan" }[] = stats
     ? [
-        { label: "Total Users", value: stats.total_users, icon: Users, color: "var(--accent-blue)" },
-        { label: "Suspended Users", value: stats.suspended_users || 0, icon: Ban, color: "var(--accent-red)" },
-        { label: "Active Orgs", value: stats.total_orgs, icon: Building2, color: "var(--accent-purple)" },
-        { label: "Suspended Orgs", value: stats.suspended_orgs || 0, icon: Lock, color: "var(--accent-red)" },
-        { label: "Archived Orgs", value: stats.archived_orgs || 0, icon: Archive, color: "var(--accent-yellow)" },
-        { label: "Total Agents", value: stats.total_agents, icon: Bot, color: "var(--accent-green)" },
-        { label: "Locked Agents", value: stats.locked_agents, icon: Lock, color: "var(--accent-yellow)" },
-        { label: "Pending Invites", value: stats.pending_invitations, icon: AlertCircle, color: "var(--accent-cyan)" },
+        { label: "Total Users", value: stats.total_users, icon: Users, accent: "blue" },
+        { label: "Suspended Users", value: stats.suspended_users || 0, icon: Ban, accent: "red" },
+        { label: "Active Orgs", value: stats.total_orgs, icon: Building2, accent: "purple" },
+        { label: "Suspended Orgs", value: stats.suspended_orgs || 0, icon: Lock, accent: "red" },
+        { label: "Archived Orgs", value: stats.archived_orgs || 0, icon: Archive, accent: "yellow" },
+        { label: "Total Agents", value: stats.total_agents, icon: Bot, accent: "green" },
+        { label: "Locked Agents", value: stats.locked_agents, icon: Lock, accent: "yellow" },
+        { label: "Pending Invites", value: stats.pending_invitations, icon: AlertCircle, accent: "cyan" },
       ]
     : [];
 
-  const ACTION_ICONS: Record<string, React.ComponentType<{ size?: number; style?: React.CSSProperties }>> = {
+  const ACTION_ICONS: Record<string, React.ComponentType<{ className?: string }>> = {
     INVITE_SENT: Mail,
     ROLE_CHANGE: RefreshCw,
     MEMBER_REMOVED: AlertCircle,
@@ -237,92 +259,49 @@ export default function PlatformAdminPage() {
   };
 
   return (
-    <div className="console-page">
-      <div style={{ marginBottom: 24 }}>
-        <h1 style={{ fontSize: 26, fontWeight: 700, color: "var(--text-primary)", margin: "0 0 6px" }}>
-          Platform Admin Console
-        </h1>
-        <p style={{ color: "var(--text-secondary)", fontSize: 13.5, margin: 0 }}>
-          Account lifecycle, soft-delete archives, per-session &amp; per-key revocation, role assignment, and immutable admin audit trail
-        </p>
-      </div>
+    <div className="console-page space-y-5">
+      <PageHeader
+        title="Platform Admin Console"
+        description="Account lifecycle, soft-delete archives, per-session & per-key revocation, role assignment, and immutable admin audit trail"
+      />
 
       {error && (
-        <div
-          style={{
-            background: "rgba(239,68,68,0.1)",
-            border: "1px solid rgba(239,68,68,0.3)",
-            borderRadius: 8,
-            padding: "10px 14px",
-            color: "var(--accent-red)",
-            marginBottom: 16,
-            display: "flex",
-            justifyContent: "space-between",
-            alignItems: "center",
-            fontSize: 13,
-          }}
-        >
+        <div className="flex items-center justify-between rounded-lg border border-red-500/30 bg-red-500/10 px-3.5 py-2.5 text-[13px] text-red-400">
           <span>{error}</span>
           <button
+            type="button"
             onClick={() => setError("")}
-            style={{ background: "none", border: "none", color: "inherit", cursor: "pointer", fontSize: 18, lineHeight: 1 }}
+            className="cursor-pointer rounded p-0.5 hover:bg-red-500/15"
             aria-label="Dismiss error"
           >
-            &times;
+            <X className="h-4 w-4" />
           </button>
         </div>
       )}
       {success && (
-        <div
-          style={{
-            background: "rgba(16,185,129,0.1)",
-            border: "1px solid rgba(16,185,129,0.3)",
-            borderRadius: 8,
-            padding: "10px 14px",
-            color: "var(--accent-green)",
-            marginBottom: 16,
-            fontSize: 13,
-          }}
-        >
+        <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2.5 text-[13px] text-emerald-400">
           {success}
         </div>
       )}
 
       {/* Tabs */}
-      <div
-        className="set-tabs"
-        style={{
-          display: "flex",
-          gap: 6,
-          marginBottom: 24,
-          borderBottom: "1px solid var(--border-subtle)",
-          paddingBottom: 10,
-          overflowX: "auto",
-        }}
-      >
+      <div className="flex gap-1.5 overflow-x-auto border-b border-[var(--border-subtle)] pb-2.5">
         {TABS.map((t) => {
           const Icon = t.icon;
           const active = tab === t.key;
           return (
             <button
               key={t.key}
+              type="button"
               onClick={() => setTab(t.key)}
-              style={{
-                display: "inline-flex",
-                alignItems: "center",
-                gap: 7,
-                padding: "8px 16px",
-                borderRadius: 8,
-                border: active ? "1px solid rgba(59,130,246,0.35)" : "1px solid transparent",
-                background: active ? "rgba(59,130,246,0.12)" : "transparent",
-                color: active ? "var(--accent-blue)" : "var(--text-secondary)",
-                fontWeight: active ? 600 : 500,
-                cursor: "pointer",
-                fontSize: 13.5,
-                whiteSpace: "nowrap",
-              }}
+              className={cn(
+                "inline-flex items-center gap-2 whitespace-nowrap rounded-lg border px-4 py-2 text-[13px] transition-colors cursor-pointer",
+                active
+                  ? "border-blue-500/35 bg-blue-500/12 font-semibold text-blue-400"
+                  : "border-transparent font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-card)] hover:text-[var(--text-primary)]"
+              )}
             >
-              <Icon style={{ width: 15, height: 15 }} />
+              <Icon className="h-4 w-4" />
               <span>{t.label}</span>
             </button>
           );
@@ -330,50 +309,43 @@ export default function PlatformAdminPage() {
       </div>
 
       {loading && (
-        <div className="console-card" style={{ textAlign: "center", color: "var(--text-muted)", padding: "2.5rem" }}>
-          Loading platform metrics...
-        </div>
+        <Card>
+          <CardContent className="py-10 text-center text-sm text-[var(--text-muted)]">
+            Loading platform metrics...
+          </CardContent>
+        </Card>
       )}
 
       {/* Overview Tab */}
       {!loading && tab === "overview" && stats && (
-        <div>
-          <div
-            style={{
-              display: "grid",
-              gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))",
-              gap: 14,
-              marginBottom: 20,
-            }}
-          >
+        <div className="space-y-5">
+          <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
             {STAT_CARDS.map((s) => {
               const Icon = s.icon;
               return (
-                <div key={s.label} className="console-card" style={{ marginBottom: 0, textAlign: "center" }}>
-                  <div style={{ display: "flex", justifyContent: "center", marginBottom: 8 }}>
-                    <Icon style={{ width: 22, height: 22, color: s.color }} />
-                  </div>
-                  <div style={{ fontSize: 28, fontWeight: 700, color: "var(--text-primary)", fontVariantNumeric: "tabular-nums" }}>
-                    {s.value}
-                  </div>
-                  <div style={{ fontSize: 12, color: "var(--text-secondary)", marginTop: 4 }}>{s.label}</div>
-                </div>
+                <StatCard
+                  key={s.label}
+                  label={s.label}
+                  value={s.value}
+                  accent={s.accent}
+                  icon={<Icon className="h-4 w-4" />}
+                />
               );
             })}
           </div>
 
-          <div className="responsive-grid-2" style={{ gap: 14 }}>
+          <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
             <button
+              type="button"
               onClick={() => setTab("users")}
-              className="console-card"
-              style={{ marginBottom: 0, cursor: "pointer", color: "var(--accent-blue)", fontSize: 14.5, fontWeight: 600, textAlign: "center", borderColor: "rgba(59,130,246,0.3)" }}
+              className="rounded-xl border border-blue-500/30 bg-[var(--bg-card)] p-5 text-center text-sm font-semibold text-blue-400 transition-colors hover:bg-blue-500/10 cursor-pointer"
             >
               Manage Users &amp; Sessions →
             </button>
             <button
+              type="button"
               onClick={() => setTab("orgs")}
-              className="console-card"
-              style={{ marginBottom: 0, cursor: "pointer", color: "var(--accent-purple)", fontSize: 14.5, fontWeight: 600, textAlign: "center", borderColor: "rgba(139,92,246,0.3)" }}
+              className="rounded-xl border border-violet-500/30 bg-[var(--bg-card)] p-5 text-center text-sm font-semibold text-violet-400 transition-colors hover:bg-violet-500/10 cursor-pointer"
             >
               Manage Organizations &amp; Keys →
             </button>
@@ -383,412 +355,407 @@ export default function PlatformAdminPage() {
 
       {/* Users Tab */}
       {!loading && tab === "users" && (
-        <div className="console-card">
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap", marginBottom: 16 }}>
-            <h2 style={{ fontSize: 17, fontWeight: 600, color: "var(--text-primary)", margin: 0 }}>
-              Platform Users ({filteredUsers.length}/{users.length})
-            </h2>
-            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-              <div style={{ position: "relative" }}>
-                <Search size={13} style={{ position: "absolute", left: 10, top: "50%", transform: "translateY(-50%)", color: "var(--text-muted)" }} />
-                <input
-                  className="search-input"
-                  placeholder="Search email or name..."
-                  value={userSearch}
-                  onChange={(e) => setUserSearch(e.target.value)}
-                  style={{ paddingLeft: 30, minWidth: 200 }}
-                />
+        <Card>
+          <CardContent className="space-y-4 p-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h2 className="text-base font-semibold text-[var(--text-primary)]">
+                Platform Users ({filteredUsers.length}/{users.length})
+              </h2>
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="relative">
+                  <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
+                  <Input
+                    placeholder="Search email or name..."
+                    value={userSearch}
+                    onChange={(e) => setUserSearch(e.target.value)}
+                    className="w-52 pl-8"
+                  />
+                </div>
+                <Select
+                  className="w-44"
+                  value={userFilter}
+                  onChange={(e) => setUserFilter(e.target.value as "all" | "active" | "suspended" | "orphan")}
+                >
+                  <option value="all">All Status</option>
+                  <option value="active">Active</option>
+                  <option value="suspended">Suspended</option>
+                  <option value="orphan">Orphans (No Org)</option>
+                </Select>
               </div>
-              <select className="filter-select" value={userFilter} onChange={(e) => setUserFilter(e.target.value as any)}>
-                <option value="all">All Status</option>
-                <option value="active">Active</option>
-                <option value="suspended">Suspended</option>
-                <option value="orphan">Orphans (No Org)</option>
-              </select>
             </div>
-          </div>
 
-          <div className="data-table-wrapper">
-            <table className="data-table" style={{ width: "100%", minWidth: 960 }}>
-              <thead>
-                <tr>
-                  <th>User</th>
-                  <th>Status</th>
-                  <th>Platform Role</th>
-                  <th>Sessions</th>
-                  <th>Organizations &amp; Assignment</th>
-                  <th>Verified</th>
-                  <th>Created</th>
-                  <th>Controls</th>
-                </tr>
-              </thead>
-              <tbody>
+            <Table className="min-w-[920px]">
+              <TableHeader>
+                <TableRow className="hover:bg-transparent">
+                  <TableHead>User</TableHead>
+                  <TableHead>Status</TableHead>
+                  <TableHead>Platform Role</TableHead>
+                  <TableHead>Sessions</TableHead>
+                  <TableHead>Organizations &amp; Assignment</TableHead>
+                  <TableHead>Verified</TableHead>
+                  <TableHead>Created</TableHead>
+                  <TableHead>Controls</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
                 {filteredUsers.length === 0 ? (
-                  <tr>
-                    <td colSpan={8} style={{ textAlign: "center", padding: 32, color: "var(--text-muted)" }}>
+                  <TableRow className="hover:bg-transparent">
+                    <TableCell colSpan={8} className="py-8 text-center text-[var(--text-muted)]">
                       No users match the current filter.
-                    </td>
-                  </tr>
-                ) : filteredUsers.map((u) => {
-                  const draft = assignDraft[u.user_id] || { orgId: orgs[0]?.org_id || "", role: "VIEWER" };
-                  const isExpanded = u.user_id in expandedUserSessions;
-                  const sessionRows = expandedUserSessions[u.user_id];
-                  return (
-                    <React.Fragment key={u.user_id}>
-                      <tr>
-                        <td>
-                          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                            {u.avatar_url ? (
-                              <img src={u.avatar_url} alt="" style={{ width: 26, height: 26, borderRadius: "50%" }} />
-                            ) : (
-                              <span
-                                style={{
-                                  width: 26,
-                                  height: 26,
-                                  borderRadius: "50%",
-                                  background: "var(--accent-blue)",
-                                  display: "inline-flex",
-                                  alignItems: "center",
-                                  justifyContent: "center",
-                                  fontSize: 11,
-                                  fontWeight: 600,
-                                  color: "#fff",
-                                  flexShrink: 0,
-                                }}
-                              >
-                                {getInitials(u.name)}
-                              </span>
-                            )}
-                            <div>
-                              <div style={{ color: "var(--text-primary)", fontWeight: 500, fontSize: 13 }}>{u.name}</div>
-                              <div style={{ color: "var(--text-muted)", fontSize: 11.5 }}>{u.email}</div>
+                    </TableCell>
+                  </TableRow>
+                ) : (
+                  filteredUsers.map((u) => {
+                    const draft = assignDraft[u.user_id] || { orgId: orgs[0]?.org_id || "", role: "VIEWER" };
+                    const isExpanded = u.user_id in expandedUserSessions;
+                    const sessionRows = expandedUserSessions[u.user_id];
+                    return (
+                      <React.Fragment key={u.user_id}>
+                        <TableRow>
+                          <TableCell>
+                            <div className="flex items-center gap-2">
+                              {u.avatar_url ? (
+                                // eslint-disable-next-line @next/next/no-img-element
+                                <img src={u.avatar_url} alt="" className="h-6 w-6 rounded-full" />
+                              ) : (
+                                <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-blue-500 text-[11px] font-semibold text-white">
+                                  {getInitials(u.name)}
+                                </span>
+                              )}
+                              <div>
+                                <div className="text-[13px] font-medium text-[var(--text-primary)]">{u.name}</div>
+                                <div className="text-[11.5px] text-[var(--text-muted)]">{u.email}</div>
+                              </div>
                             </div>
-                          </div>
-                        </td>
-                        <td>
-                          <span
-                            className="role-chip"
-                            title={u.suspended_reason || undefined}
-                            style={{
-                              background: u.is_suspended ? "rgba(239,68,68,0.14)" : "rgba(16,185,129,0.14)",
-                              color: u.is_suspended ? "var(--accent-red)" : "var(--accent-green)",
-                              fontSize: 11,
-                            }}
-                          >
-                            {u.is_suspended ? "SUSPENDED" : "ACTIVE"}
-                          </span>
-                        </td>
-                        <td>
-                          <select
-                            className="console-select"
-                            value={u.role}
-                            onChange={async (e) => {
-                              if (u.user_id === user?.user_id) {
-                                toast("Cannot change your own platform role", "error");
-                                return;
-                              }
-                              try {
-                                await platformAdmin.changeUserRole(u.user_id, e.target.value);
-                                setSuccess(`Role updated for ${u.email}`);
-                                loadData();
-                              } catch (err: any) {
-                                setError(err.message);
-                              }
-                            }}
-                            style={{ padding: "4px 8px", fontSize: 12 }}
-                          >
-                            <option value="ADMIN">ADMIN</option>
-                            <option value="OPERATOR">OPERATOR</option>
-                            <option value="VIEWER">VIEWER</option>
-                          </select>
-                        </td>
-                        <td>
-                          <button
-                            type="button"
-                            className="btn btn-ghost btn-sm"
-                            style={{ padding: "2px 6px", fontSize: 12, display: "inline-flex", alignItems: "center", gap: 4 }}
-                            onClick={() => toggleUserSessions(u.user_id)}
-                          >
-                            <span>{u.active_sessions ?? 0}</span>
-                            {isExpanded ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
-                          </button>
-                        </td>
-                        <td>
-                          <div style={{ display: "flex", gap: 4, flexWrap: "wrap", marginBottom: 6 }}>
-                            {u.orgs?.length > 0 ? u.orgs.map((o: any) => (
-                              <span
-                                key={o.org_id}
-                                style={{
-                                  display: "inline-flex",
-                                  alignItems: "center",
-                                  gap: 4,
-                                  padding: "2px 7px",
-                                  borderRadius: 4,
-                                  background: "rgba(139,92,246,0.12)",
-                                  color: "var(--accent-purple)",
-                                  fontSize: 11,
-                                  fontWeight: 500,
-                                }}
-                              >
-                                {o.name} ({o.role})
-                                <button
+                          </TableCell>
+                          <TableCell>
+                            <Badge variant={u.is_suspended ? "destructive" : "success"} title={u.suspended_reason || undefined}>
+                              {u.is_suspended ? "SUSPENDED" : "ACTIVE"}
+                            </Badge>
+                          </TableCell>
+                          <TableCell>
+                            <Select
+                              className="h-7 w-28 px-2 text-xs"
+                              value={u.role}
+                              onChange={async (e) => {
+                                if (u.user_id === user?.user_id) {
+                                  toast("Cannot change your own platform role", "error");
+                                  return;
+                                }
+                                try {
+                                  await platformAdmin.changeUserRole(u.user_id, e.target.value);
+                                  setSuccess(`Role updated for ${u.email}`);
+                                  loadData();
+                                } catch (err: unknown) {
+                                  setError(err instanceof Error ? err.message : "Failed to update role");
+                                }
+                              }}
+                            >
+                              <option value="ADMIN">ADMIN</option>
+                              <option value="OPERATOR">OPERATOR</option>
+                              <option value="VIEWER">VIEWER</option>
+                            </Select>
+                          </TableCell>
+                          <TableCell>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => toggleUserSessions(u.user_id)}
+                            >
+                              <span>{u.active_sessions ?? 0}</span>
+                              {isExpanded ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
+                            </Button>
+                          </TableCell>
+                          <TableCell>
+                            <div className="mb-1.5 flex flex-wrap gap-1">
+                              {u.orgs?.length > 0 ? (
+                                u.orgs.map((o: { org_id: string; name: string; role: string }) => (
+                                  <span
+                                    key={o.org_id}
+                                    className="inline-flex items-center gap-1 rounded bg-violet-500/15 px-1.5 py-0.5 text-[11px] font-medium text-violet-400"
+                                  >
+                                    {o.name} ({o.role})
+                                    <button
+                                      type="button"
+                                      title="Remove from org"
+                                      className="cursor-pointer leading-none hover:text-white"
+                                      onClick={() =>
+                                        setConfirmState({
+                                          title: "Remove Org Membership",
+                                          message: `Remove ${u.email} from "${o.name}"?`,
+                                          confirmLabel: "Remove",
+                                          action: async () => {
+                                            try {
+                                              await platformAdmin.removeOrgMember(o.org_id, u.user_id);
+                                              setSuccess(`Removed ${u.email} from ${o.name}`);
+                                              loadData();
+                                            } catch (err: unknown) {
+                                              setError(err instanceof Error ? err.message : "Failed to remove member");
+                                            }
+                                          },
+                                        })
+                                      }
+                                    >
+                                      &times;
+                                    </button>
+                                  </span>
+                                ))
+                              ) : (
+                                <span className="text-[11.5px] text-amber-400">Orphan (no org)</span>
+                              )}
+                            </div>
+                            {orgs.length > 0 && (
+                              <div className="flex flex-wrap items-center gap-1">
+                                <Select
+                                  className="h-6 max-w-[130px] px-1.5 text-[11px]"
+                                  value={draft.orgId}
+                                  onChange={(e) =>
+                                    setAssignDraft((prev) => ({
+                                      ...prev,
+                                      [u.user_id]: { ...draft, orgId: e.target.value },
+                                    }))
+                                  }
+                                >
+                                  {orgs.map((o) => (
+                                    <option key={o.org_id} value={o.org_id}>
+                                      {o.name}
+                                    </option>
+                                  ))}
+                                </Select>
+                                <Select
+                                  className="h-6 w-28 px-1.5 text-[11px]"
+                                  value={draft.role}
+                                  onChange={(e) =>
+                                    setAssignDraft((prev) => ({
+                                      ...prev,
+                                      [u.user_id]: { ...draft, role: e.target.value },
+                                    }))
+                                  }
+                                >
+                                  <option value="VIEWER">VIEWER</option>
+                                  <option value="OPERATOR">OPERATOR</option>
+                                  <option value="ADMIN">ADMIN</option>
+                                  <option value="SUPER_ADMIN">SUPER_ADMIN</option>
+                                </Select>
+                                <Button
                                   type="button"
-                                  title="Remove from org"
+                                  variant="secondary"
+                                  size="sm"
+                                  className="h-6 px-2 text-[11px]"
+                                  onClick={async () => {
+                                    if (!draft.orgId) return;
+                                    try {
+                                      await platformAdmin.assignOrgMemberRole(draft.orgId, u.user_id, draft.role);
+                                      setSuccess(`Assigned ${u.email} as ${draft.role}`);
+                                      loadData();
+                                    } catch (err: unknown) {
+                                      setError(err instanceof Error ? err.message : "Failed to assign member");
+                                    }
+                                  }}
+                                >
+                                  <Plus className="h-3 w-3" /> Assign
+                                </Button>
+                              </div>
+                            )}
+                          </TableCell>
+                          <TableCell className="text-center">
+                            <span className="inline-flex items-center gap-1">
+                              {u.email_verified ? (
+                                <CheckCircle2 className="h-4 w-4 text-emerald-400" aria-label="Verified" />
+                              ) : (
+                                <XCircle className="h-4 w-4 text-[var(--text-muted)]" aria-label="Unverified" />
+                              )}
+                              {u.google_id && <Check className="h-3 w-3 text-cyan-400" aria-label="Google linked" />}
+                            </span>
+                          </TableCell>
+                          <TableCell className="whitespace-nowrap text-xs">{formatDate(u.created_at)}</TableCell>
+                          <TableCell>
+                            {u.user_id !== user?.user_id ? (
+                              <div className="flex flex-wrap gap-1.5">
+                                <Button
+                                  type="button"
+                                  variant="secondary"
+                                  size="sm"
                                   onClick={() =>
                                     setConfirmState({
-                                      title: "Remove Org Membership",
-                                      message: `Remove ${u.email} from "${o.name}"?`,
-                                      confirmLabel: "Remove",
+                                      title: "Force Logout",
+                                      message: `Revoke all active refresh tokens for ${u.email}?`,
+                                      confirmLabel: "Revoke All",
                                       action: async () => {
                                         try {
-                                          await platformAdmin.removeOrgMember(o.org_id, u.user_id);
-                                          setSuccess(`Removed ${u.email} from ${o.name}`);
+                                          const res = await platformAdmin.revokeUserSessions(u.user_id);
+                                          setSuccess(res.message);
+                                          setExpandedUserSessions((prev) => {
+                                            const next = { ...prev };
+                                            delete next[u.user_id];
+                                            return next;
+                                          });
                                           loadData();
-                                        } catch (err: any) {
-                                          setError(err.message);
+                                        } catch (err: unknown) {
+                                          setError(err instanceof Error ? err.message : "Failed to revoke sessions");
                                         }
                                       },
                                     })
                                   }
-                                  style={{ background: "none", border: "none", color: "inherit", cursor: "pointer", padding: 0, lineHeight: 1 }}
                                 >
-                                  &times;
-                                </button>
-                              </span>
-                            )) : (
-                              <span style={{ color: "var(--accent-yellow)", fontSize: 11.5 }}>Orphan (no org)</span>
-                            )}
-                          </div>
-                          {orgs.length > 0 && (
-                            <div style={{ display: "flex", gap: 4, alignItems: "center", flexWrap: "wrap" }}>
-                              <select
-                                className="console-select"
-                                value={draft.orgId}
-                                onChange={(e) => setAssignDraft((prev) => ({ ...prev, [u.user_id]: { ...draft, orgId: e.target.value } }))}
-                                style={{ padding: "2px 6px", fontSize: 11, maxWidth: 130 }}
-                              >
-                                {orgs.map((o) => <option key={o.org_id} value={o.org_id}>{o.name}</option>)}
-                              </select>
-                              <select
-                                className="console-select"
-                                value={draft.role}
-                                onChange={(e) => setAssignDraft((prev) => ({ ...prev, [u.user_id]: { ...draft, role: e.target.value } }))}
-                                style={{ padding: "2px 6px", fontSize: 11 }}
-                              >
-                                <option value="VIEWER">VIEWER</option>
-                                <option value="OPERATOR">OPERATOR</option>
-                                <option value="ADMIN">ADMIN</option>
-                                <option value="SUPER_ADMIN">SUPER_ADMIN</option>
-                              </select>
-                              <button
-                                type="button"
-                                className="btn btn-secondary btn-sm"
-                                style={{ padding: "2px 7px", fontSize: 11, display: "inline-flex", alignItems: "center", gap: 3 }}
-                                onClick={async () => {
-                                  if (!draft.orgId) return;
-                                  try {
-                                    await platformAdmin.assignOrgMemberRole(draft.orgId, u.user_id, draft.role);
-                                    setSuccess(`Assigned ${u.email} as ${draft.role}`);
-                                    loadData();
-                                  } catch (err: any) {
-                                    setError(err.message);
-                                  }
-                                }}
-                              >
-                                <Plus size={11} /> Assign
-                              </button>
-                            </div>
-                          )}
-                        </td>
-                        <td style={{ textAlign: "center" }}>
-                          {u.email_verified ? (
-                            <CheckCircle2 size={15} style={{ color: "var(--accent-green)" }} aria-label="Verified" />
-                          ) : (
-                            <XCircle size={15} style={{ color: "var(--text-muted)" }} aria-label="Unverified" />
-                          )}
-                          {u.google_id && <Check size={12} style={{ color: "var(--accent-cyan)", marginLeft: 4 }} aria-label="Google linked" />}
-                        </td>
-                        <td style={{ color: "var(--text-secondary)", fontSize: 12, whiteSpace: "nowrap" }}>
-                          {formatDate(u.created_at)}
-                        </td>
-                        <td>
-                          {u.user_id !== user?.user_id ? (
-                            <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                              <button
-                                type="button"
-                                className="btn btn-secondary btn-sm"
-                                style={{ padding: "4px 8px", fontSize: 11.5, display: "inline-flex", alignItems: "center", gap: 4 }}
-                                onClick={() =>
-                                  setConfirmState({
-                                    title: "Force Logout",
-                                    message: `Revoke all active refresh tokens for ${u.email}?`,
-                                    confirmLabel: "Revoke All",
-                                    action: async () => {
+                                  <LogOut className="h-3 w-3" /> Logout All
+                                </Button>
+                                {u.is_suspended ? (
+                                  <Button
+                                    type="button"
+                                    variant="success"
+                                    size="sm"
+                                    onClick={async () => {
                                       try {
-                                        const res = await platformAdmin.revokeUserSessions(u.user_id);
-                                        setSuccess(res.message);
-                                        setExpandedUserSessions((prev) => {
-                                          const next = { ...prev };
-                                          delete next[u.user_id];
-                                          return next;
-                                        });
+                                        await platformAdmin.unsuspendUser(u.user_id);
+                                        setSuccess(`Reactivated ${u.email}`);
                                         loadData();
-                                      } catch (err: any) {
-                                        setError(err.message);
+                                      } catch (err: unknown) {
+                                        setError(err instanceof Error ? err.message : "Failed to reactivate user");
                                       }
-                                    },
-                                  })
-                                }
-                              >
-                                <LogOut size={12} /> Logout All
-                              </button>
-                              {u.is_suspended ? (
-                                <button
-                                  type="button"
-                                  className="btn btn-success btn-sm"
-                                  style={{ padding: "4px 8px", fontSize: 11.5 }}
-                                  onClick={async () => {
-                                    try {
-                                      await platformAdmin.unsuspendUser(u.user_id);
-                                      setSuccess(`Reactivated ${u.email}`);
-                                      loadData();
-                                    } catch (err: any) {
-                                      setError(err.message);
-                                    }
-                                  }}
-                                >
-                                  Reactivate
-                                </button>
-                              ) : (
-                                <button
-                                  type="button"
-                                  className="btn btn-secondary btn-sm"
-                                  style={{ padding: "4px 8px", fontSize: 11.5, color: "var(--accent-yellow)" }}
-                                  onClick={() => {
-                                    setReasonInput("");
-                                    setReasonModal({
-                                      title: "Suspend User",
-                                      message: `Suspend ${u.email} and revoke all active sessions immediately.`,
-                                      confirmLabel: "Suspend User",
-                                      placeholder: "Reason shown to the user (e.g. Policy violation, compromised account)",
-                                      onSubmit: async (reason) => {
-                                        const res = await platformAdmin.suspendUser(u.user_id, reason);
-                                        setSuccess(res.message);
-                                        loadData();
-                                      },
-                                    });
-                                  }}
-                                >
-                                  Suspend
-                                </button>
-                              )}
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setConfirmState({
-                                    title: "Delete User",
-                                    message: `Permanently delete ${u.email}? This action cannot be undone.`,
-                                    confirmLabel: "Delete User",
-                                    action: async () => {
-                                      try {
-                                        await platformAdmin.deleteUser(u.user_id);
-                                        setSuccess(`User ${u.email} deleted`);
-                                        loadData();
-                                      } catch (err: any) {
-                                        setError(err.message);
-                                      }
-                                    },
-                                  })
-                                }
-                                className="btn btn-danger btn-sm"
-                                style={{ padding: "4px 8px", fontSize: 11.5 }}
-                              >
-                                Delete
-                              </button>
-                            </div>
-                          ) : (
-                            <span style={{ color: "var(--text-muted)", fontSize: 12 }}>You</span>
-                          )}
-                        </td>
-                      </tr>
-                      {isExpanded && (
-                        <tr key={`${u.user_id}-sessions`}>
-                          <td colSpan={8} style={{ background: "var(--bg-secondary)", padding: "12px 16px" }}>
-                            <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 8, color: "var(--text-primary)" }}>
-                              Active Refresh Sessions for {u.email}
-                            </div>
-                            {sessionRows === null ? (
-                              <div style={{ fontSize: 12, color: "var(--text-muted)" }}>Loading sessions...</div>
-                            ) : sessionRows.length === 0 ? (
-                              <div style={{ fontSize: 12, color: "var(--text-muted)" }}>No active refresh sessions.</div>
-                            ) : (
-                              <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                                {sessionRows.map((s) => (
-                                  <div key={s.token_id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, fontSize: 12 }}>
-                                    <span>
-                                      <code>{s.token_id.slice(0, 12)}…</code> · Issued {formatDateTime(s.created_at)} · Expires {formatDate(s.expires_at)}
-                                    </span>
-                                    <button
-                                      type="button"
-                                      className="btn btn-danger btn-sm"
-                                      style={{ padding: "2px 8px", fontSize: 11 }}
-                                      onClick={async () => {
-                                        try {
-                                          await platformAdmin.revokeUserSession(u.user_id, s.token_id);
-                                          setSuccess(`Session ${s.token_id.slice(0, 8)} revoked`);
-                                          setExpandedUserSessions((prev) => ({
-                                            ...prev,
-                                            [u.user_id]: (prev[u.user_id] || []).filter((x) => x.token_id !== s.token_id),
-                                          }));
+                                    }}
+                                  >
+                                    Reactivate
+                                  </Button>
+                                ) : (
+                                  <Button
+                                    type="button"
+                                    variant="warning"
+                                    size="sm"
+                                    onClick={() => {
+                                      setReasonInput("");
+                                      setReasonModal({
+                                        title: "Suspend User",
+                                        message: `Suspend ${u.email} and revoke all active sessions immediately.`,
+                                        confirmLabel: "Suspend User",
+                                        placeholder: "Reason shown to the user (e.g. Policy violation, compromised account)",
+                                        onSubmit: async (reason) => {
+                                          const res = await platformAdmin.suspendUser(u.user_id, reason);
+                                          setSuccess(res.message);
                                           loadData();
-                                        } catch (err: any) {
-                                          setError(err.message);
+                                        },
+                                      });
+                                    }}
+                                  >
+                                    Suspend
+                                  </Button>
+                                )}
+                                <Button
+                                  type="button"
+                                  variant="destructive"
+                                  size="sm"
+                                  onClick={() =>
+                                    setConfirmState({
+                                      title: "Delete User",
+                                      message: `Permanently delete ${u.email}? This action cannot be undone.`,
+                                      confirmLabel: "Delete User",
+                                      action: async () => {
+                                        try {
+                                          await platformAdmin.deleteUser(u.user_id);
+                                          setSuccess(`User ${u.email} deleted`);
+                                          loadData();
+                                        } catch (err: unknown) {
+                                          setError(err instanceof Error ? err.message : "Failed to delete user");
                                         }
-                                      }}
-                                    >
-                                      Revoke
-                                    </button>
-                                  </div>
-                                ))}
+                                      },
+                                    })
+                                  }
+                                >
+                                  Delete
+                                </Button>
                               </div>
+                            ) : (
+                              <span className="text-xs text-[var(--text-muted)]">You</span>
                             )}
-                          </td>
-                        </tr>
-                      )}
-                    </React.Fragment>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        </div>
+                          </TableCell>
+                        </TableRow>
+                        {isExpanded && (
+                          <TableRow key={`${u.user_id}-sessions`} className="hover:bg-transparent">
+                            <TableCell colSpan={8} className="bg-[var(--bg-secondary)] px-4 py-3">
+                              <div className="mb-2 text-xs font-semibold text-[var(--text-primary)]">
+                                Active Refresh Sessions for {u.email}
+                              </div>
+                              {sessionRows === null ? (
+                                <div className="text-xs text-[var(--text-muted)]">Loading sessions...</div>
+                              ) : sessionRows.length === 0 ? (
+                                <div className="text-xs text-[var(--text-muted)]">No active refresh sessions.</div>
+                              ) : (
+                                <div className="flex flex-col gap-1.5">
+                                  {sessionRows.map((s) => (
+                                    <div key={s.token_id} className="flex items-center justify-between gap-2 text-xs">
+                                      <span>
+                                        <code>{s.token_id.slice(0, 12)}…</code> · Issued {formatDateTime(s.created_at)} ·
+                                        Expires {formatDate(s.expires_at)}
+                                      </span>
+                                      <Button
+                                        type="button"
+                                        variant="destructive"
+                                        size="sm"
+                                        className="h-6 px-2 text-[11px]"
+                                        onClick={async () => {
+                                          try {
+                                            await platformAdmin.revokeUserSession(u.user_id, s.token_id);
+                                            setSuccess(`Session ${s.token_id.slice(0, 8)} revoked`);
+                                            setExpandedUserSessions((prev) => ({
+                                              ...prev,
+                                              [u.user_id]: (prev[u.user_id] || []).filter(
+                                                (x) => x.token_id !== s.token_id
+                                              ),
+                                            }));
+                                            loadData();
+                                          } catch (err: unknown) {
+                                            setError(err instanceof Error ? err.message : "Failed to revoke session");
+                                          }
+                                        }}
+                                      >
+                                        Revoke
+                                      </Button>
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+                            </TableCell>
+                          </TableRow>
+                        )}
+                      </React.Fragment>
+                    );
+                  })
+                )}
+              </TableBody>
+            </Table>
+          </CardContent>
+        </Card>
       )}
 
       {/* Orgs Tab */}
       {!loading && tab === "orgs" && (
-        <div>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap", marginBottom: 16 }}>
-            <h2 style={{ fontSize: 17, fontWeight: 600, color: "var(--text-primary)", margin: 0 }}>
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2 className="text-base font-semibold text-[var(--text-primary)]">
               Organizations ({filteredOrgs.length}/{orgs.length})
             </h2>
-            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-              <div style={{ position: "relative" }}>
-                <Search size={13} style={{ position: "absolute", left: 10, top: "50%", transform: "translateY(-50%)", color: "var(--text-muted)" }} />
-                <input
-                  className="search-input"
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative">
+                <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
+                <Input
                   placeholder="Search org, slug, or owner..."
                   value={orgSearch}
                   onChange={(e) => setOrgSearch(e.target.value)}
-                  style={{ paddingLeft: 30, minWidth: 210 }}
+                  className="w-56 pl-8"
                 />
               </div>
-              <select className="filter-select" value={orgFilter} onChange={(e) => setOrgFilter(e.target.value as any)}>
+              <Select
+                className="w-36"
+                value={orgFilter}
+                onChange={(e) => setOrgFilter(e.target.value as "all" | "active" | "suspended" | "archived")}
+              >
                 <option value="all">All</option>
                 <option value="active">Active</option>
                 <option value="suspended">Suspended</option>
                 <option value="archived">Archived</option>
-              </select>
-              <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12.5, color: "var(--text-secondary)", cursor: "pointer" }}>
+              </Select>
+              <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-[var(--text-secondary)]">
                 <input
                   type="checkbox"
                   checked={showArchivedOrgs || orgFilter === "archived"}
@@ -799,442 +766,390 @@ export default function PlatformAdminPage() {
             </div>
           </div>
 
-          <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+          <div className="space-y-3.5">
             {filteredOrgs.length === 0 ? (
-              <div className="console-card" style={{ textAlign: "center", color: "var(--text-muted)", padding: 32 }}>
-                No organizations match the current filter.
-              </div>
-            ) : filteredOrgs.map((o) => {
-              const isArchived = !!o.deleted_at;
-              const keysExpanded = o.org_id in expandedOrgKeys;
-              const keyRows = expandedOrgKeys[o.org_id];
-              return (
-                <div key={o.org_id} className="console-card" style={{ marginBottom: 0, opacity: isArchived ? 0.85 : 1 }}>
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: 10 }}>
-                    <div>
-                      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                        <h3 style={{ fontSize: 16, fontWeight: 600, color: "var(--text-primary)", margin: 0 }}>{o.name}</h3>
-                        <span
-                          className="role-chip"
-                          title={o.suspended_reason || undefined}
-                          style={{
-                            background: isArchived ? "rgba(245,158,11,0.14)" : o.is_suspended ? "rgba(239,68,68,0.14)" : "rgba(16,185,129,0.14)",
-                            color: isArchived ? "var(--accent-yellow)" : o.is_suspended ? "var(--accent-red)" : "var(--accent-green)",
-                            fontSize: 10.5,
-                          }}
-                        >
-                          {isArchived ? "ARCHIVED" : o.is_suspended ? "SUSPENDED" : "ACTIVE"}
-                        </span>
-                      </div>
-                      <div style={{ color: "var(--text-secondary)", fontSize: 12.5, marginTop: 4 }}>
-                        Slug: <code>{o.slug}</code> · Owner: {o.owner_email} · Created: {formatDate(o.created_at)}
-                        {isArchived && <> · Archived: {formatDate(o.deleted_at)}</>}
-                      </div>
-                    </div>
-                    <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-                      <span
-                        className="role-chip"
-                        style={{
-                          background: o.plan === "enterprise" ? "rgba(245,158,11,0.14)" : o.plan === "pro" ? "rgba(59,130,246,0.14)" : "var(--bg-secondary)",
-                          color: o.plan === "enterprise" ? "var(--accent-yellow)" : o.plan === "pro" ? "var(--accent-blue)" : "var(--text-secondary)",
-                          border: "1px solid var(--border-subtle)",
-                          textTransform: "uppercase",
-                        }}
-                      >
-                        {o.plan}
-                      </span>
-                      <button
-                        type="button"
-                        className="btn btn-secondary btn-sm"
-                        style={{ padding: "4px 10px", fontSize: 12, display: "inline-flex", alignItems: "center", gap: 4 }}
-                        onClick={() => toggleOrgKeys(o.org_id)}
-                      >
-                        <KeyRound size={12} /> Keys ({o.active_api_keys ?? 0})
-                        {keysExpanded ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
-                      </button>
-                      {isArchived ? (
-                        <>
-                          <button
-                            type="button"
-                            className="btn btn-success btn-sm"
-                            style={{ padding: "4px 10px", fontSize: 12, display: "inline-flex", alignItems: "center", gap: 4 }}
-                            onClick={async () => {
-                              try {
-                                await platformAdmin.restoreOrg(o.org_id);
-                                setSuccess(`Org "${o.name}" restored`);
-                                loadData();
-                              } catch (err: any) {
-                                setError(err.message);
-                              }
-                            }}
-                          >
-                            <RotateCcw size={12} /> Restore
-                          </button>
-                          <button
-                            type="button"
-                            className="btn btn-danger btn-sm"
-                            style={{ padding: "4px 10px", fontSize: 12 }}
-                            onClick={() =>
-                              setConfirmState({
-                                title: "Permanent Delete",
-                                message: `IRREVERSIBLY purge "${o.name}" and unlink its agents? This cannot be undone.`,
-                                confirmLabel: "Purge Permanently",
-                                action: async () => {
+              <Card>
+                <CardContent className="py-8 text-center text-sm text-[var(--text-muted)]">
+                  No organizations match the current filter.
+                </CardContent>
+              </Card>
+            ) : (
+              filteredOrgs.map((o) => {
+                const isArchived = !!o.deleted_at;
+                const keysExpanded = o.org_id in expandedOrgKeys;
+                const keyRows = expandedOrgKeys[o.org_id];
+                return (
+                  <Card key={o.org_id} className={isArchived ? "opacity-85" : undefined}>
+                    <CardContent className="space-y-3 p-5">
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <h3 className="text-base font-semibold text-[var(--text-primary)]">{o.name}</h3>
+                            <Badge
+                              variant={isArchived ? "warning" : o.is_suspended ? "destructive" : "success"}
+                              title={o.suspended_reason || undefined}
+                            >
+                              {isArchived ? "ARCHIVED" : o.is_suspended ? "SUSPENDED" : "ACTIVE"}
+                            </Badge>
+                          </div>
+                          <div className="mt-1 text-xs text-[var(--text-secondary)]">
+                            Slug: <code>{o.slug}</code> · Owner: {o.owner_email} · Created: {formatDate(o.created_at)}
+                            {isArchived && <> · Archived: {formatDate(o.deleted_at)}</>}
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Badge variant={statusBadgeVariant(o.plan)}>{o.plan}</Badge>
+                          <Button type="button" variant="secondary" size="sm" onClick={() => toggleOrgKeys(o.org_id)}>
+                            <KeyRound className="h-3 w-3" /> Keys ({o.active_api_keys ?? 0})
+                            {keysExpanded ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
+                          </Button>
+                          {isArchived ? (
+                            <>
+                              <Button
+                                type="button"
+                                variant="success"
+                                size="sm"
+                                onClick={async () => {
                                   try {
-                                    await platformAdmin.deleteOrg(o.org_id, true);
-                                    setSuccess(`Org "${o.name}" permanently deleted`);
+                                    await platformAdmin.restoreOrg(o.org_id);
+                                    setSuccess(`Org "${o.name}" restored`);
                                     loadData();
-                                  } catch (err: any) {
-                                    setError(err.message);
+                                  } catch (err: unknown) {
+                                    setError(err instanceof Error ? err.message : "Failed to restore org");
                                   }
-                                },
-                              })
-                            }
-                          >
-                            Purge
-                          </button>
-                        </>
-                      ) : (
-                        <>
-                          <button
-                            type="button"
-                            className="btn btn-secondary btn-sm"
-                            style={{ padding: "4px 10px", fontSize: 12 }}
-                            onClick={() =>
-                              setConfirmState({
-                                title: "Revoke All API Keys",
-                                message: `Disable all ${o.active_api_keys ?? 0} active API key(s) for "${o.name}" immediately?`,
-                                confirmLabel: "Revoke All Keys",
-                                action: async () => {
-                                  try {
-                                    const res = await platformAdmin.revokeOrgApiKeys(o.org_id);
-                                    setSuccess(res.message);
-                                    setExpandedOrgKeys((prev) => {
-                                      const next = { ...prev };
-                                      delete next[o.org_id];
-                                      return next;
-                                    });
-                                    loadData();
-                                  } catch (err: any) {
-                                    setError(err.message);
-                                  }
-                                },
-                              })
-                            }
-                          >
-                            Revoke All Keys
-                          </button>
-                          {o.is_suspended ? (
-                            <button
-                              type="button"
-                              className="btn btn-success btn-sm"
-                              style={{ padding: "4px 10px", fontSize: 12 }}
-                              onClick={async () => {
-                                try {
-                                  await platformAdmin.unsuspendOrg(o.org_id);
-                                  setSuccess(`Org "${o.name}" reactivated`);
-                                  loadData();
-                                } catch (err: any) {
-                                  setError(err.message);
+                                }}
+                              >
+                                <RotateCcw className="h-3 w-3" /> Restore
+                              </Button>
+                              <Button
+                                type="button"
+                                variant="destructive"
+                                size="sm"
+                                onClick={() =>
+                                  setConfirmState({
+                                    title: "Permanent Delete",
+                                    message: `IRREVERSIBLY purge "${o.name}" and unlink its agents? This cannot be undone.`,
+                                    confirmLabel: "Purge Permanently",
+                                    action: async () => {
+                                      try {
+                                        await platformAdmin.deleteOrg(o.org_id, true);
+                                        setSuccess(`Org "${o.name}" permanently deleted`);
+                                        loadData();
+                                      } catch (err: unknown) {
+                                        setError(err instanceof Error ? err.message : "Failed to purge org");
+                                      }
+                                    },
+                                  })
                                 }
-                              }}
-                            >
-                              Reactivate
-                            </button>
+                              >
+                                Purge
+                              </Button>
+                            </>
                           ) : (
-                            <button
-                              type="button"
-                              className="btn btn-secondary btn-sm"
-                              style={{ padding: "4px 10px", fontSize: 12, color: "var(--accent-yellow)" }}
-                              onClick={() => {
-                                setReasonInput("");
-                                setReasonModal({
-                                  title: "Suspend Organization",
-                                  message: `Suspend "${o.name}" — immediately blocks non-admin JWT sessions and SDK API keys.`,
-                                  confirmLabel: "Suspend Org",
-                                  placeholder: "Reason shown to org members (e.g. Billing hold, security incident)",
-                                  onSubmit: async (reason) => {
-                                    await platformAdmin.suspendOrg(o.org_id, reason);
-                                    setSuccess(`Org "${o.name}" suspended`);
-                                    loadData();
-                                  },
-                                });
-                              }}
-                            >
-                              Suspend
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setConfirmState({
-                                title: "Archive Organization",
-                                message: `Soft-delete "${o.name}"? Active API keys, webhooks, and MCP servers will be disabled immediately. You can restore it later from Show Archived.`,
-                                confirmLabel: "Archive Org",
-                                action: async () => {
-                                  try {
-                                    await platformAdmin.deleteOrg(o.org_id, false);
-                                    setSuccess(`Org "${o.name}" archived`);
-                                    loadData();
-                                  } catch (err: any) {
-                                    setError(err.message);
-                                  }
-                                },
-                              })
-                            }
-                            className="btn btn-danger btn-sm"
-                            style={{ padding: "4px 10px", fontSize: 12 }}
-                          >
-                            Archive
-                          </button>
-                        </>
-                      )}
-                    </div>
-                  </div>
-
-                  <div style={{ display: "flex", gap: 20, marginTop: 12, flexWrap: "wrap" }}>
-                    <span style={{ fontSize: 12.5, color: "var(--accent-blue)", fontWeight: 500 }}>{o.member_count}/{o.max_members} members</span>
-                    <span style={{ fontSize: 12.5, color: "var(--accent-green)", fontWeight: 500 }}>{o.agent_count}/{o.max_agents} agents</span>
-                    <span style={{ fontSize: 12.5, color: "var(--accent-yellow)", fontWeight: 500 }}>{o.group_count} groups</span>
-                  </div>
-
-                  {!isArchived && (
-                    <div style={{ display: "flex", gap: 6, marginTop: 12, alignItems: "center", flexWrap: "wrap" }}>
-                      <span style={{ color: "var(--text-muted)", fontSize: 12, marginRight: 4 }}>Plan (Staff Only):</span>
-                      {["free", "pro", "enterprise"].map((p) => (
-                        <button
-                          key={p}
-                          onClick={async () => {
-                            try {
-                              await platformAdmin.updateOrg(o.org_id, { plan: p });
-                              setSuccess(`${o.name} plan updated to ${p}`);
-                              loadData();
-                            } catch (err: any) {
-                              setError(err.message);
-                            }
-                          }}
-                          className={`btn btn-sm ${o.plan === p ? "btn-primary" : "btn-secondary"}`}
-                          style={{ padding: "4px 10px", fontSize: 12, textTransform: "capitalize" }}
-                        >
-                          {p}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-
-                  {keysExpanded && (
-                    <div style={{ marginTop: 14, padding: "12px 14px", borderRadius: 8, background: "var(--bg-secondary)" }}>
-                      <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 8, color: "var(--text-primary)" }}>
-                        API Keys for {o.name}
-                      </div>
-                      {keyRows === null ? (
-                        <div style={{ fontSize: 12, color: "var(--text-muted)" }}>Loading keys...</div>
-                      ) : keyRows.length === 0 ? (
-                        <div style={{ fontSize: 12, color: "var(--text-muted)" }}>No API keys created for this org.</div>
-                      ) : (
-                        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                          {keyRows.map((k) => (
-                            <div key={k.key_id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, fontSize: 12 }}>
-                              <span>
-                                <strong>{k.name}</strong> · <code>{k.key_prefix}</code> ·{" "}
-                                <span style={{ color: k.active ? "var(--accent-green)" : "var(--text-muted)" }}>
-                                  {k.active ? "Active" : "Revoked"}
-                                </span>
-                                {k.last_used_at && <> · Last used {formatDateTime(k.last_used_at)}</>}
-                              </span>
-                              {k.active && (
-                                <button
+                            <>
+                              <Button
+                                type="button"
+                                variant="secondary"
+                                size="sm"
+                                onClick={() =>
+                                  setConfirmState({
+                                    title: "Revoke All API Keys",
+                                    message: `Disable all ${o.active_api_keys ?? 0} active API key(s) for "${o.name}" immediately?`,
+                                    confirmLabel: "Revoke All Keys",
+                                    action: async () => {
+                                      try {
+                                        const res = await platformAdmin.revokeOrgApiKeys(o.org_id);
+                                        setSuccess(res.message);
+                                        setExpandedOrgKeys((prev) => {
+                                          const next = { ...prev };
+                                          delete next[o.org_id];
+                                          return next;
+                                        });
+                                        loadData();
+                                      } catch (err: unknown) {
+                                        setError(err instanceof Error ? err.message : "Failed to revoke keys");
+                                      }
+                                    },
+                                  })
+                                }
+                              >
+                                Revoke All Keys
+                              </Button>
+                              {o.is_suspended ? (
+                                <Button
                                   type="button"
-                                  className="btn btn-danger btn-sm"
-                                  style={{ padding: "2px 8px", fontSize: 11 }}
+                                  variant="success"
+                                  size="sm"
                                   onClick={async () => {
                                     try {
-                                      await platformAdmin.revokeOrgApiKey(o.org_id, k.key_id);
-                                      setSuccess(`Revoked key '${k.name}'`);
-                                      setExpandedOrgKeys((prev) => ({
-                                        ...prev,
-                                        [o.org_id]: (prev[o.org_id] || []).map((x) => (x.key_id === k.key_id ? { ...x, active: false } : x)),
-                                      }));
+                                      await platformAdmin.unsuspendOrg(o.org_id);
+                                      setSuccess(`Org "${o.name}" reactivated`);
                                       loadData();
-                                    } catch (err: any) {
-                                      setError(err.message);
+                                    } catch (err: unknown) {
+                                      setError(err instanceof Error ? err.message : "Failed to reactivate org");
                                     }
                                   }}
                                 >
-                                  Revoke
-                                </button>
+                                  Reactivate
+                                </Button>
+                              ) : (
+                                <Button
+                                  type="button"
+                                  variant="warning"
+                                  size="sm"
+                                  onClick={() => {
+                                    setReasonInput("");
+                                    setReasonModal({
+                                      title: "Suspend Organization",
+                                      message: `Suspend "${o.name}" — immediately blocks non-admin JWT sessions and SDK API keys.`,
+                                      confirmLabel: "Suspend Org",
+                                      placeholder: "Reason shown to org members (e.g. Billing hold, security incident)",
+                                      onSubmit: async (reason) => {
+                                        await platformAdmin.suspendOrg(o.org_id, reason);
+                                        setSuccess(`Org "${o.name}" suspended`);
+                                        loadData();
+                                      },
+                                    });
+                                  }}
+                                >
+                                  Suspend
+                                </Button>
                               )}
-                            </div>
+                              <Button
+                                type="button"
+                                variant="destructive"
+                                size="sm"
+                                onClick={() =>
+                                  setConfirmState({
+                                    title: "Archive Organization",
+                                    message: `Soft-delete "${o.name}"? Active API keys, webhooks, and MCP servers will be disabled immediately. You can restore it later from Show Archived.`,
+                                    confirmLabel: "Archive Org",
+                                    action: async () => {
+                                      try {
+                                        await platformAdmin.deleteOrg(o.org_id, false);
+                                        setSuccess(`Org "${o.name}" archived`);
+                                        loadData();
+                                      } catch (err: unknown) {
+                                        setError(err instanceof Error ? err.message : "Failed to archive org");
+                                      }
+                                    },
+                                  })
+                                }
+                              >
+                                Archive
+                              </Button>
+                            </>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap gap-5 text-xs font-medium">
+                        <span className="text-blue-400">{o.member_count}/{o.max_members} members</span>
+                        <span className="text-emerald-400">{o.agent_count}/{o.max_agents} agents</span>
+                        <span className="text-amber-400">{o.group_count} groups</span>
+                      </div>
+
+                      {!isArchived && (
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="mr-1 text-xs text-[var(--text-muted)]">Plan (Staff Only):</span>
+                          {["free", "pro", "enterprise"].map((p) => (
+                            <Button
+                              key={p}
+                              type="button"
+                              variant={o.plan === p ? "default" : "secondary"}
+                              size="sm"
+                              className="capitalize"
+                              onClick={async () => {
+                                try {
+                                  await platformAdmin.updateOrg(o.org_id, { plan: p });
+                                  setSuccess(`${o.name} plan updated to ${p}`);
+                                  loadData();
+                                } catch (err: unknown) {
+                                  setError(err instanceof Error ? err.message : "Failed to update plan");
+                                }
+                              }}
+                            >
+                              {p}
+                            </Button>
                           ))}
                         </div>
                       )}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
+
+                      {keysExpanded && (
+                        <div className="rounded-lg bg-[var(--bg-secondary)] p-3.5">
+                          <div className="mb-2 text-xs font-semibold text-[var(--text-primary)]">
+                            API Keys for {o.name}
+                          </div>
+                          {keyRows === null ? (
+                            <div className="text-xs text-[var(--text-muted)]">Loading keys...</div>
+                          ) : keyRows.length === 0 ? (
+                            <div className="text-xs text-[var(--text-muted)]">No API keys created for this org.</div>
+                          ) : (
+                            <div className="flex flex-col gap-1.5">
+                              {keyRows.map((k) => (
+                                <div key={k.key_id} className="flex items-center justify-between gap-2 text-xs">
+                                  <span>
+                                    <strong>{k.name}</strong> · <code>{k.key_prefix}</code> ·{" "}
+                                    <span className={k.active ? "text-emerald-400" : "text-[var(--text-muted)]"}>
+                                      {k.active ? "Active" : "Revoked"}
+                                    </span>
+                                    {k.last_used_at && <> · Last used {formatDateTime(k.last_used_at)}</>}
+                                  </span>
+                                  {k.active && (
+                                    <Button
+                                      type="button"
+                                      variant="destructive"
+                                      size="sm"
+                                      className="h-6 px-2 text-[11px]"
+                                      onClick={async () => {
+                                        try {
+                                          await platformAdmin.revokeOrgApiKey(o.org_id, k.key_id);
+                                          setSuccess(`Revoked key '${k.name}'`);
+                                          setExpandedOrgKeys((prev) => ({
+                                            ...prev,
+                                            [o.org_id]: (prev[o.org_id] || []).map((x) =>
+                                              x.key_id === k.key_id ? { ...x, active: false } : x
+                                            ),
+                                          }));
+                                          loadData();
+                                        } catch (err: unknown) {
+                                          setError(err instanceof Error ? err.message : "Failed to revoke key");
+                                        }
+                                      }}
+                                    >
+                                      Revoke
+                                    </Button>
+                                  )}
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </CardContent>
+                  </Card>
+                );
+              })
+            )}
           </div>
         </div>
       )}
 
       {/* Internal Platform Admin Audit Tab */}
       {!loading && tab === "platform_audit" && (
-        <div className="console-card">
-          <h2 style={{ fontSize: 17, fontWeight: 600, color: "var(--text-primary)", margin: "0 0 16px" }}>
-            Internal Admin Audit Trail ({platformLogs.length})
-          </h2>
-          {platformLogs.length === 0 ? (
-            <div style={{ textAlign: "center", color: "var(--text-muted)", padding: "2rem", fontSize: 13.5 }}>
-              No platform-admin mutations recorded yet.
-            </div>
-          ) : (
-            <div style={{ maxHeight: 520, overflowY: "auto" }}>
-              {platformLogs.map((l) => (
-                <div
-                  key={l.log_id}
-                  style={{ display: "flex", gap: 12, alignItems: "flex-start", padding: "12px 0", borderBottom: "1px solid var(--border-subtle)" }}
-                >
-                  <ShieldCheck size={15} style={{ color: "var(--accent-blue)", flexShrink: 0, marginTop: 2 }} />
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={{ fontSize: 13, color: "var(--text-primary)" }}>
-                      <span
-                        style={{
-                          padding: "2px 6px",
-                          borderRadius: 4,
-                          background: "rgba(59,130,246,0.12)",
-                          color: "var(--accent-blue)",
-                          fontSize: 11,
-                          marginRight: 8,
-                          fontWeight: 600,
-                        }}
-                      >
-                        {l.action}
-                      </span>
-                      <strong>{l.actor_email}</strong> — {l.details || l.action}
+        <Card>
+          <CardContent className="p-5">
+            <h2 className="mb-4 text-base font-semibold text-[var(--text-primary)]">
+              Internal Admin Audit Trail ({platformLogs.length})
+            </h2>
+            {platformLogs.length === 0 ? (
+              <div className="py-8 text-center text-sm text-[var(--text-muted)]">
+                No platform-admin mutations recorded yet.
+              </div>
+            ) : (
+              <div className="max-h-[520px] divide-y divide-[var(--border-subtle)] overflow-y-auto">
+                {platformLogs.map((l) => (
+                  <div key={l.log_id} className="flex items-start gap-3 py-3">
+                    <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-blue-400" />
+                    <div className="min-w-0 flex-1">
+                      <div className="text-[13px] text-[var(--text-primary)]">
+                        <Badge className="mr-2">{l.action}</Badge>
+                        <strong>{l.actor_email}</strong> — {l.details || l.action}
+                      </div>
+                      <div className="mt-0.5 text-xs text-[var(--text-muted)]">
+                        Target ({l.target_type}): {l.target_label || l.target_id}
+                      </div>
                     </div>
-                    <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 2 }}>
-                      Target ({l.target_type}): {l.target_label || l.target_id}
-                    </div>
+                    <span className="whitespace-nowrap text-[11.5px] text-[var(--text-muted)]">
+                      {formatDateTime(l.created_at)}
+                    </span>
                   </div>
-                  <span style={{ fontSize: 11.5, color: "var(--text-muted)", whiteSpace: "nowrap" }}>
-                    {formatDateTime(l.created_at)}
-                  </span>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
+                ))}
+              </div>
+            )}
+          </CardContent>
+        </Card>
       )}
 
       {/* Tenant Org Audit Tab */}
       {!loading && tab === "org_audit" && (
-        <div className="console-card">
-          <h2 style={{ fontSize: 17, fontWeight: 600, color: "var(--text-primary)", margin: "0 0 16px" }}>
-            Tenant Organization Audit Log ({orgAuditLogs.length})
-          </h2>
-          {orgAuditLogs.length === 0 ? (
-            <div style={{ textAlign: "center", color: "var(--text-muted)", padding: "2rem", fontSize: 13.5 }}>
-              No tenant organization events recorded yet.
-            </div>
-          ) : (
-            <div style={{ maxHeight: 500, overflowY: "auto" }}>
-              {orgAuditLogs.map((l) => {
-                const Icon = ACTION_ICONS[l.action] || FileText;
-                return (
-                  <div
-                    key={l.log_id}
-                    style={{ display: "flex", gap: 12, alignItems: "flex-start", padding: "12px 0", borderBottom: "1px solid var(--border-subtle)" }}
-                  >
-                    <Icon size={15} style={{ color: "var(--text-muted)", flexShrink: 0, marginTop: 2 }} />
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      <div style={{ fontSize: 13, color: "var(--text-primary)" }}>
-                        <span
-                          style={{
-                            padding: "2px 6px",
-                            borderRadius: 4,
-                            background: "rgba(139,92,246,0.12)",
-                            color: "var(--accent-purple)",
-                            fontSize: 11,
-                            marginRight: 8,
-                          }}
-                        >
-                          {l.org_name}
-                        </span>
-                        <strong>{l.actor_email}</strong> — {l.details || l.action}
-                      </div>
-                      {l.target_email && (
-                        <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 2 }}>
-                          Target: {l.target_email}
+        <Card>
+          <CardContent className="p-5">
+            <h2 className="mb-4 text-base font-semibold text-[var(--text-primary)]">
+              Tenant Organization Audit Log ({orgAuditLogs.length})
+            </h2>
+            {orgAuditLogs.length === 0 ? (
+              <div className="py-8 text-center text-sm text-[var(--text-muted)]">
+                No tenant organization events recorded yet.
+              </div>
+            ) : (
+              <div className="max-h-[500px] divide-y divide-[var(--border-subtle)] overflow-y-auto">
+                {orgAuditLogs.map((l) => {
+                  const Icon = ACTION_ICONS[l.action] || FileText;
+                  return (
+                    <div key={l.log_id} className="flex items-start gap-3 py-3">
+                      <Icon className="mt-0.5 h-4 w-4 shrink-0 text-[var(--text-muted)]" />
+                      <div className="min-w-0 flex-1">
+                        <div className="text-[13px] text-[var(--text-primary)]">
+                          <Badge variant="purple" className="mr-2">{l.org_name}</Badge>
+                          <strong>{l.actor_email}</strong> — {l.details || l.action}
                         </div>
-                      )}
+                        {l.target_email && (
+                          <div className="mt-0.5 text-xs text-[var(--text-muted)]">Target: {l.target_email}</div>
+                        )}
+                      </div>
+                      <span className="whitespace-nowrap text-[11.5px] text-[var(--text-muted)]">
+                        {formatDateTime(l.created_at)}
+                      </span>
                     </div>
-                    <span style={{ fontSize: 11.5, color: "var(--text-muted)", whiteSpace: "nowrap" }}>
-                      {formatDateTime(l.created_at)}
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
+                  );
+                })}
+              </div>
+            )}
+          </CardContent>
+        </Card>
       )}
 
-      {/* Custom Suspension Reason Modal */}
-      {reasonModal && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          style={{
-            position: "fixed",
-            inset: 0,
-            background: "rgba(0,0,0,0.65)",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            padding: 16,
-            zIndex: 1000,
-          }}
-        >
-          <div className="console-card" style={{ maxWidth: 440, width: "100%", marginBottom: 0 }}>
-            <h3 style={{ margin: "0 0 8px", fontSize: 17, fontWeight: 700, color: "var(--text-primary)" }}>
-              {reasonModal.title}
-            </h3>
-            <p style={{ margin: "0 0 14px", fontSize: 13, color: "var(--text-secondary)", lineHeight: 1.5 }}>
-              {reasonModal.message}
-            </p>
-            <input
-              className="console-input"
-              placeholder={reasonModal.placeholder}
-              value={reasonInput}
-              onChange={(e) => setReasonInput(e.target.value)}
-              maxLength={250}
-              style={{ width: "100%", marginBottom: 16 }}
-              autoFocus
-            />
-            <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
-              <button type="button" className="btn btn-secondary btn-sm" onClick={() => setReasonModal(null)}>
-                Cancel
-              </button>
-              <button
-                type="button"
-                className="btn btn-danger btn-sm"
-                onClick={async () => {
-                  const fn = reasonModal.onSubmit;
-                  const reason = reasonInput.trim();
-                  setReasonModal(null);
-                  try {
-                    await fn(reason);
-                  } catch (err: any) {
-                    setError(err.message);
-                  }
-                }}
-              >
-                {reasonModal.confirmLabel}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* Custom Suspension Reason Dialog */}
+      <Dialog open={!!reasonModal} onOpenChange={(open) => !open && setReasonModal(null)}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>{reasonModal?.title}</DialogTitle>
+            <DialogDescription>{reasonModal?.message}</DialogDescription>
+          </DialogHeader>
+          <Input
+            placeholder={reasonModal?.placeholder}
+            value={reasonInput}
+            onChange={(e) => setReasonInput(e.target.value)}
+            maxLength={250}
+            autoFocus
+          />
+          <DialogFooter>
+            <Button type="button" variant="secondary" size="sm" onClick={() => setReasonModal(null)}>
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              size="sm"
+              onClick={async () => {
+                if (!reasonModal) return;
+                const fn = reasonModal.onSubmit;
+                const reason = reasonInput.trim();
+                setReasonModal(null);
+                try {
+                  await fn(reason);
+                } catch (err: unknown) {
+                  setError(err instanceof Error ? err.message : "Operation failed");
+                }
+              }}
+            >
+              {reasonModal?.confirmLabel}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <ConfirmModal
         open={!!confirmState}

@@ -20,7 +20,7 @@ from engines.crypto_chain import compute_event_hash, GENESIS_HASH
 from engines.security_firewall import redact_sensitive_data, scan_prompt_and_tool_injection
 from engines.crypto_receipts import sign_decision_receipt
 from ws_manager import ws_manager
-from jose import JWTError
+from jwt import InvalidTokenError as JWTError
 from auth import (
     get_current_user, decode_token, assert_org_active,
     assert_user_and_org_active, load_user_with_membership,

@@ -9,7 +9,8 @@ from typing import Optional
 
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
-from jose import JWTError, jwt
+import jwt
+from jwt import InvalidTokenError as JWTError
 import bcrypt
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
@@ -89,15 +90,15 @@ def create_access_token(
 
 def create_refresh_token(user_id: str) -> tuple[str, datetime]:
     """Create a long-lived refresh token (7 day default). Returns (token, expires_at)."""
-    expire = datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(days=REFRESH_TOKEN_EXPIRE_DAYS)
+    expire_utc = datetime.now(timezone.utc) + timedelta(days=REFRESH_TOKEN_EXPIRE_DAYS)
     payload = {
         "sub": user_id,
         "type": "refresh",
         "jti": uuid.uuid4().hex,
-        "exp": expire,
+        "exp": expire_utc,
     }
     token = jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALGORITHM)
-    return token, expire
+    return token, expire_utc.replace(tzinfo=None)
 
 
 def decode_token(token: str) -> dict:

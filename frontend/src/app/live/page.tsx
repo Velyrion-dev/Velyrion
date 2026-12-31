@@ -13,6 +13,11 @@ import {
   RefreshCw,
 } from "lucide-react";
 import { api, getWsTicket, refreshSessionTokens } from "@/lib/api";
+import { PageHeader } from "@/components/ui/page-header";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Badge, statusBadgeVariant } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || "https://velyrion.onrender.com";
 const WS_BASE = API_BASE.replace("https://", "wss://").replace("http://", "ws://") + "/ws/events";
@@ -47,14 +52,7 @@ interface Prediction {
   factors: { factor: string; severity: string; detail: string; score_impact: number }[];
 }
 
-const SEVERITY_COLORS: Record<string, string> = {
-  CRITICAL: "#ff3b5c",
-  HIGH: "#ff6b35",
-  MEDIUM: "#ffc107",
-  LOW: "#00e5a0",
-};
-
-const EVENT_ICONS: Record<string, React.ComponentType<{ style?: React.CSSProperties }>> = {
+const EVENT_ICONS: Record<string, React.ComponentType<{ className?: string }>> = {
   AUDIT_EVENT: FileText,
   VIOLATION: ShieldAlert,
   ANOMALY: AlertTriangle,
@@ -62,9 +60,34 @@ const EVENT_ICONS: Record<string, React.ComponentType<{ style?: React.CSSPropert
   CONNECTED: CheckCircle2,
 };
 
-function getToken(): string | null {
-  if (typeof window === "undefined") return null;
-  return localStorage.getItem("velyrion_access_token");
+function borderForLevel(level: string) {
+  switch (level.toUpperCase()) {
+    case "CRITICAL":
+      return "border-l-red-500";
+    case "HIGH":
+      return "border-l-orange-500";
+    case "MEDIUM":
+      return "border-l-amber-500";
+    case "LOW":
+      return "border-l-emerald-500";
+    default:
+      return "border-l-slate-500";
+  }
+}
+
+function textForLevel(level: string) {
+  switch (level.toUpperCase()) {
+    case "CRITICAL":
+      return "text-red-400";
+    case "HIGH":
+      return "text-orange-400";
+    case "MEDIUM":
+      return "text-amber-400";
+    case "LOW":
+      return "text-emerald-400";
+    default:
+      return "text-slate-400";
+  }
 }
 
 export default function LiveFeedPage() {
@@ -75,33 +98,51 @@ export default function LiveFeedPage() {
   const [chain, setChain] = useState<ChainEntry[]>([]);
   const [predictions, setPredictions] = useState<Prediction[]>([]);
   const [predictionsLoaded, setPredictionsLoaded] = useState(false);
-  const [chainStatus, setChainStatus] = useState<{ chain_integrity: string; total_events: number; verified_events: number; merkle_root: string | null } | null>(null);
+  const [chainStatus, setChainStatus] = useState<{
+    chain_integrity: string;
+    total_events: number;
+    verified_events: number;
+    merkle_root: string | null;
+  } | null>(null);
   const [autoScroll, setAutoScroll] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const feedRef = useRef<HTMLDivElement>(null);
   const wsRef = useRef<WebSocket | null>(null);
 
-  // Load predictions & chain on mount via shared auth-refreshing API client
   useEffect(() => {
     let active = true;
-    api.getPredictions()
-      .then((d) => { if (active) setPredictions(d); })
+    api
+      .getPredictions()
+      .then((d) => {
+        if (active) setPredictions(d);
+      })
       .catch((err: unknown) => {
         if (active) setError((prev) => prev || (err instanceof Error ? err.message : "Failed to load predictions"));
       })
-      .finally(() => { if (active) setPredictionsLoaded(true); });
-    api.getAuditChain(15)
-      .then((d) => { if (active) setChain(d); })
+      .finally(() => {
+        if (active) setPredictionsLoaded(true);
+      });
+    api
+      .getAuditChain(15)
+      .then((d) => {
+        if (active) setChain(d);
+      })
       .catch((err: unknown) => {
         if (active) setError((prev) => prev || (err instanceof Error ? err.message : "Failed to load audit chain"));
       });
-    api.verifyAuditChain()
-      .then((d) => { if (active) setChainStatus(d); })
-      .catch(() => { /* surfaced by sibling requests if auth fails */ });
-    return () => { active = false; };
+    api
+      .verifyAuditChain()
+      .then((d) => {
+        if (active) setChainStatus(d);
+      })
+      .catch(() => {
+        /* surfaced by sibling requests if auth fails */
+      });
+    return () => {
+      active = false;
+    };
   }, [reconnectTrigger]);
 
-  // Seed initial events via HTTP snapshot + WebSocket live stream with bounded backoff
   useEffect(() => {
     if (typeof window === "undefined") return;
     let ws: WebSocket | null = null;
@@ -109,8 +150,8 @@ export default function LiveFeedPage() {
     let alive = true;
     let attempts = 0;
 
-    // Seed initial recent audit events via REST (with automatic JWT refresh)
-    api.getEvents(25)
+    api
+      .getEvents(25)
       .then((recent) => {
         if (!alive || !Array.isArray(recent) || recent.length === 0) return;
         setError(null);
@@ -152,8 +193,7 @@ export default function LiveFeedPage() {
       }
       setWsState("CONNECTING");
       try {
-        const wsUrl = `${WS_BASE}?token=${encodeURIComponent(ticket)}`;
-        ws = new WebSocket(wsUrl);
+        ws = new WebSocket(`${WS_BASE}?token=${encodeURIComponent(ticket)}`);
         wsRef.current = ws;
         ws.onopen = () => {
           attempts = 0;
@@ -172,269 +212,270 @@ export default function LiveFeedPage() {
           const delay = Math.min(3000 * Math.pow(2, attempts - 1), 30000);
           reconnectTimer = setTimeout(connect, delay);
         };
-        ws.onerror = () => { try { ws?.close(); } catch (_e) { /* */ } };
+        ws.onerror = () => {
+          try {
+            ws?.close();
+          } catch {
+            /* ignore */
+          }
+        };
         ws.onmessage = (msg) => {
           try {
             const event = JSON.parse(msg.data) as LiveEvent;
             if (event.type === "PONG") return;
             setEvents((prev) => [...prev.slice(-200), event]);
-          } catch (_e) { /* ignore */ }
+          } catch {
+            /* ignore */
+          }
         };
-      } catch (_e) {
+      } catch {
         setConnected(false);
         setWsState("STANDBY");
       }
     }
     connect();
     const pingInterval = setInterval(() => {
-      try { if (ws?.readyState === WebSocket.OPEN) ws.send("ping"); } catch (_e) { /* */ }
+      try {
+        if (ws?.readyState === WebSocket.OPEN) ws.send("ping");
+      } catch {
+        /* ignore */
+      }
     }, 30000);
     return () => {
       alive = false;
       clearInterval(pingInterval);
       if (reconnectTimer) clearTimeout(reconnectTimer);
-      try { ws?.close(); } catch (_e) { /* */ }
+      try {
+        ws?.close();
+      } catch {
+        /* ignore */
+      }
     };
   }, [reconnectTrigger]);
 
-  // Auto-scroll
   useEffect(() => {
     if (autoScroll && feedRef.current) {
       feedRef.current.scrollTop = feedRef.current.scrollHeight;
     }
   }, [events, autoScroll]);
 
-  const riskColor = (level: string) => SEVERITY_COLORS[level] || "#8b95a5";
-
   return (
-    <div>
-      <div className="page-header">
-        <h1>Live Feed</h1>
-        <p>Real-time WebSocket stream — events, violations, and anomalies as they happen</p>
-      </div>
+    <div className="space-y-5">
+      <PageHeader
+        title="Live Feed"
+        description="Real-time WebSocket stream — events, violations, and anomalies as they happen"
+      />
 
       {error && (
         <div
           role="alert"
-          style={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            gap: 12,
-            flexWrap: "wrap",
-            padding: "12px 16px",
-            marginBottom: 16,
-            borderRadius: 10,
-            background: "rgba(255, 59, 92, 0.1)",
-            border: "1px solid rgba(255, 59, 92, 0.35)",
-            color: "var(--text-primary)",
-            fontSize: 13,
-          }}
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-500/35 bg-red-500/10 px-4 py-3 text-[13px]"
         >
-          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            <AlertTriangle style={{ width: 16, height: 16, color: "var(--accent-red)", flexShrink: 0 }} />
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="h-4 w-4 shrink-0 text-red-400" />
             <span>Unable to refresh live telemetry: {error}</span>
           </div>
-          <button
-            className="btn btn-secondary btn-sm"
-            onClick={() => { setError(null); setReconnectTrigger((n) => n + 1); }}
-            style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => {
+              setError(null);
+              setReconnectTrigger((n) => n + 1);
+            }}
           >
-            <RefreshCw style={{ width: 13, height: 13 }} /> Retry
-          </button>
+            <RefreshCw className="h-3.5 w-3.5" /> Retry
+          </Button>
         </div>
       )}
 
       {/* Connection Status + Controls */}
-      <div style={{ display: "flex", gap: 12, marginBottom: 20, flexWrap: "wrap" }}>
-        <div className="stat-card" style={{ flex: "1 1 240px", padding: "14px 20px" }}>
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <span className={`pulse-dot ${connected ? "pulse-green" : "pulse-red"}`} />
-              <span style={{ fontWeight: 700, fontSize: 13 }}>
-                {wsState === "CONNECTED"
-                  ? "CONNECTED"
-                  : wsState === "CONNECTING"
-                  ? "CONNECTING STREAM..."
-                  : wsState === "AUTH_REQUIRED"
-                  ? "SIGN IN REQUIRED"
-                  : "HTTP SNAPSHOT MODE"}
-              </span>
+      <div className="flex flex-wrap items-center gap-3">
+        <Card className="min-w-[240px] flex-1">
+          <CardContent className="px-5 py-3.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className={cn("pulse-dot", connected ? "pulse-green" : "pulse-red")} />
+                <span className="text-[13px] font-bold">
+                  {wsState === "CONNECTED"
+                    ? "CONNECTED"
+                    : wsState === "CONNECTING"
+                    ? "CONNECTING STREAM..."
+                    : wsState === "AUTH_REQUIRED"
+                    ? "SIGN IN REQUIRED"
+                    : "HTTP SNAPSHOT MODE"}
+                </span>
+              </div>
+              {wsState === "STANDBY" && (
+                <Button variant="secondary" size="sm" onClick={() => setReconnectTrigger((n) => n + 1)}>
+                  Reconnect Stream
+                </Button>
+              )}
             </div>
-            {wsState === "STANDBY" && (
-              <button className="btn btn-secondary btn-sm" onClick={() => setReconnectTrigger((n) => n + 1)}>
-                Reconnect Stream
-              </button>
-            )}
-          </div>
-          <div style={{ fontSize: 11, color: "var(--text-muted)", marginTop: 4 }}>
-            {wsState === "STANDBY"
-              ? `Live socket unavailable — showing ${events.length} REST snapshot event(s)`
-              : `WebSocket · ${events.length} events received`}
-          </div>
-        </div>
-        <button
-          className={`btn ${autoScroll ? "btn-primary" : "btn-ghost"} btn-sm`}
+            <div className="mt-1 text-[11px] text-[var(--text-muted)]">
+              {wsState === "STANDBY"
+                ? `Live socket unavailable — showing ${events.length} REST snapshot event(s)`
+                : `WebSocket · ${events.length} events received`}
+            </div>
+          </CardContent>
+        </Card>
+        <Button
+          variant={autoScroll ? "default" : "outline"}
+          size="sm"
           onClick={() => setAutoScroll(!autoScroll)}
-          style={{ alignSelf: "center" }}
         >
           {autoScroll ? "⬇ Auto-Scroll ON" : "⬇ Auto-Scroll OFF"}
-        </button>
+        </Button>
       </div>
 
-      <div className="grid-2">
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
         {/* Live Event Stream */}
-        <div className="card" style={{ minHeight: 500 }}>
-          <h3 className="section-title">Real-Time Event Stream</h3>
-          <div
-            ref={feedRef}
-            style={{
-              maxHeight: 450,
-              overflowY: "auto",
-              fontFamily: "'JetBrains Mono', monospace",
-              fontSize: 12,
-              lineHeight: 1.6,
-            }}
-          >
-            {events.length === 0 ? (
-              <div style={{ color: "var(--text-muted)", textAlign: "center", padding: 40 }}>
-                <div style={{ marginBottom: 10, display: "flex", justifyContent: "center" }}>
-                  <Radio style={{ width: 28, height: 28, opacity: 0.5 }} />
+        <Card className="min-h-[500px]">
+          <CardHeader>
+            <CardTitle>Real-Time Event Stream</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <div ref={feedRef} className="max-h-[450px] space-y-1 overflow-y-auto font-mono text-xs leading-relaxed">
+              {events.length === 0 ? (
+                <div className="py-10 text-center text-[var(--text-muted)]">
+                  <Radio className="mx-auto mb-2.5 h-7 w-7 opacity-50" />
+                  <div>Waiting for events...</div>
+                  <div className="mt-1.5 text-[11px]">Run the live agent simulator to see real-time events</div>
                 </div>
-                <div>Waiting for events...</div>
-                <div style={{ fontSize: 11, marginTop: 6 }}>Run the live agent simulator to see real-time events</div>
-              </div>
-            ) : (
-              events.map((e, i) => {
-                const rl = String(e.data?.risk_level || e.data?.severity || "LOW");
-                return (
-                  <div
-                    key={i}
-                    style={{
-                      padding: "6px 10px",
-                      borderLeft: `3px solid ${riskColor(rl)}`,
-                      marginBottom: 4,
-                      background: e.type === "VIOLATION" || e.type === "AGENT_LOCKED"
-                        ? "rgba(255,59,92,0.06)"
-                        : "var(--bg-secondary)",
-                      borderRadius: "0 6px 6px 0",
-                      animation: "fadeIn 0.3s ease",
-                    }}
-                  >
-                    <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-                      {(() => {
-                        const IconComp = EVENT_ICONS[e.type] || FileText;
-                        return (
-                          <span style={{ display: "inline-flex", alignItems: "center", color: "var(--text-muted)" }}>
-                            <IconComp style={{ width: 13, height: 13 }} />
-                          </span>
-                        );
-                      })()}
-                      <span style={{ color: "var(--text-muted)", fontSize: 10 }}>
-                        {new Date(e.timestamp).toLocaleTimeString()}
-                      </span>
-                      <span className={`badge badge-${rl.toLowerCase()}`} style={{ fontSize: 9, padding: "1px 6px" }}>
-                        {e.type}
-                      </span>
-                      <span style={{ fontWeight: 600, color: "var(--accent-cyan)" }}>
-                        {String(e.data?.agent_name || e.data?.agent_id || "")}
-                      </span>
-                    </div>
-                    <div style={{ color: "var(--text-secondary)", marginLeft: 21, fontSize: 11 }}>
-                      {String(e.data?.task_description || e.data?.description || e.data?.violation_type || "")}
-                      {e.data?.event_hash && (
-                        <span style={{ color: "var(--text-muted)", marginLeft: 8, display: "inline-flex", alignItems: "center", gap: 4 }}>
-                          <Link2 style={{ width: 11, height: 11 }} /> {String(e.data.event_hash)}
-                        </span>
+              ) : (
+                events.map((e, i) => {
+                  const rl = String(e.data?.risk_level || e.data?.severity || "LOW");
+                  const IconComp = EVENT_ICONS[e.type] || FileText;
+                  return (
+                    <div
+                      key={i}
+                      className={cn(
+                        "rounded-r-md border-l-[3px] px-2.5 py-1.5",
+                        borderForLevel(rl),
+                        e.type === "VIOLATION" || e.type === "AGENT_LOCKED"
+                          ? "bg-red-500/[0.06]"
+                          : "bg-[var(--bg-secondary)]"
                       )}
+                    >
+                      <div className="flex flex-wrap items-center gap-2">
+                        <IconComp className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+                        <span className="text-[10px] text-[var(--text-muted)]">
+                          {new Date(e.timestamp).toLocaleTimeString()}
+                        </span>
+                        <Badge variant={statusBadgeVariant(rl)} className="px-1.5 py-0 text-[9px]">
+                          {e.type}
+                        </Badge>
+                        <span className="font-semibold text-cyan-400">
+                          {String(e.data?.agent_name || e.data?.agent_id || "")}
+                        </span>
+                      </div>
+                      <div className="ml-5 text-[11px] text-[var(--text-secondary)]">
+                        {String(e.data?.task_description || e.data?.description || e.data?.violation_type || "")}
+                        {e.data?.event_hash && (
+                          <span className="ml-2 inline-flex items-center gap-1 text-[var(--text-muted)]">
+                            <Link2 className="h-2.5 w-2.5" /> {String(e.data.event_hash)}
+                          </span>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                );
-              })
-            )}
-          </div>
-        </div>
+                  );
+                })
+              )}
+            </div>
+          </CardContent>
+        </Card>
 
         {/* Right Column: Predictions + Chain */}
-        <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-          {/* AI Risk Predictions */}
-          <div className="card">
-            <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 16 }}>
-              <Sparkles style={{ width: 16, height: 16, color: "var(--accent-purple)" }} />
-              <h3 className="section-title" style={{ margin: 0 }}>AI Risk Predictive Modeling</h3>
-            </div>
-            {predictions.length === 0 ? (
-              <div style={{ color: "var(--text-muted)", fontSize: 13, padding: 20, textAlign: "center" }}>
-                {predictionsLoaded
-                  ? "No evidence yet — register agents and send events to compute risk forecasts."
-                  : "Loading predictions..."}
-              </div>
-            ) : (
-              <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                {predictions.slice(0, 6).map((p) => (
-                  <div key={p.agent_id} style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 12px", background: "var(--bg-secondary)", borderRadius: 8, borderLeft: `3px solid ${riskColor(p.risk_level)}` }}>
-                    <div style={{ flex: 1 }}>
-                      <div style={{ fontWeight: 700, fontSize: 13 }}>{p.agent_name}</div>
-                      <div style={{ fontSize: 11, color: "var(--text-muted)" }}>{p.prediction}</div>
+        <div className="space-y-4">
+          <Card>
+            <CardHeader className="flex-row items-center gap-2">
+              <Sparkles className="h-4 w-4 text-violet-400" />
+              <CardTitle>AI Risk Predictive Modeling</CardTitle>
+            </CardHeader>
+            <CardContent>
+              {predictions.length === 0 ? (
+                <div className="py-5 text-center text-[13px] text-[var(--text-muted)]">
+                  {predictionsLoaded
+                    ? "No evidence yet — register agents and send events to compute risk forecasts."
+                    : "Loading predictions..."}
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {predictions.slice(0, 6).map((p) => (
+                    <div
+                      key={p.agent_id}
+                      className={cn(
+                        "flex items-center gap-2.5 rounded-lg border-l-[3px] bg-[var(--bg-secondary)] px-3 py-2.5",
+                        borderForLevel(p.risk_level)
+                      )}
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="text-[13px] font-bold">{p.agent_name}</div>
+                        <div className="text-[11px] text-[var(--text-muted)]">{p.prediction}</div>
+                      </div>
+                      <div className="text-right">
+                        <div className={cn("text-xl font-extrabold tabular-nums", textForLevel(p.risk_level))}>
+                          {p.risk_score}
+                        </div>
+                        <Badge variant={statusBadgeVariant(p.risk_level)} className="text-[9px]">
+                          {p.risk_level}
+                        </Badge>
+                      </div>
                     </div>
-                    <div style={{ textAlign: "right" }}>
-                      <div style={{ fontWeight: 800, fontSize: 20, color: riskColor(p.risk_level) }}>{p.risk_score}</div>
-                      <span className={`badge badge-${p.risk_level.toLowerCase()}`} style={{ fontSize: 9 }}>{p.risk_level}</span>
-                    </div>
+                  ))}
+                </div>
+              )}
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader className="flex-row items-center gap-2">
+              <ShieldCheck className="h-4 w-4 text-emerald-400" />
+              <CardTitle>Cryptographic Audit Chain</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              {chainStatus && (
+                <div className="flex flex-wrap gap-2.5">
+                  {(() => {
+                    const hasEvents = chainStatus.total_events > 0;
+                    const isVerified = hasEvents && chainStatus.chain_integrity === "VERIFIED";
+                    const label =
+                      !hasEvents || chainStatus.chain_integrity === "NO_EVIDENCE"
+                        ? "NO EVIDENCE YET"
+                        : chainStatus.chain_integrity;
+                    return (
+                      <Badge variant={!hasEvents ? "cyan" : isVerified ? "success" : "destructive"} className="px-3 py-1">
+                        {isVerified ? <CheckCircle2 className="h-3 w-3" /> : <AlertTriangle className="h-3 w-3" />}
+                        {label}
+                      </Badge>
+                    );
+                  })()}
+                  <span className="rounded-md bg-[var(--bg-secondary)] px-3 py-1 text-[11px]">
+                    {chainStatus.total_events} {chainStatus.total_events === 1 ? "event" : "events"}
+                  </span>
+                  {chainStatus.merkle_root && (
+                    <span className="rounded-md bg-[var(--bg-secondary)] px-3 py-1 font-mono text-[10px]">
+                      Root: {chainStatus.merkle_root.slice(0, 16)}...
+                    </span>
+                  )}
+                </div>
+              )}
+              <div className="divide-y divide-[var(--border-subtle)] font-mono text-[11px]">
+                {chain.slice(0, 8).map((c) => (
+                  <div key={c.event_id} className="flex items-center gap-2 py-1.5">
+                    {c.hash_linked ? (
+                      <CheckCircle2 className="h-3 w-3 shrink-0 text-emerald-400" />
+                    ) : (
+                      <AlertTriangle className="h-3 w-3 shrink-0 text-amber-400" />
+                    )}
+                    <span className="min-w-[100px] truncate text-violet-400">{c.event_hash}</span>
+                    <span className="text-[var(--text-muted)]">←</span>
+                    <span className="min-w-[100px] truncate text-[var(--text-muted)]">{c.previous_hash}</span>
+                    <span className="min-w-0 flex-1 truncate text-[var(--text-secondary)]">{c.agent_name}</span>
                   </div>
                 ))}
               </div>
-            )}
-          </div>
-
-          {/* Cryptographic Audit Chain */}
-          <div className="card">
-            <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 16 }}>
-              <ShieldCheck style={{ width: 16, height: 16, color: "var(--accent-green)" }} />
-              <h3 className="section-title" style={{ margin: 0 }}>Cryptographic Audit Chain</h3>
-            </div>
-            {chainStatus && (
-              <div style={{ display: "flex", gap: 12, marginBottom: 12, flexWrap: "wrap" }}>
-                {(() => {
-                  const hasEvents = chainStatus.total_events > 0;
-                  const isVerified = hasEvents && chainStatus.chain_integrity === "VERIFIED";
-                  const label = !hasEvents || chainStatus.chain_integrity === "NO_EVIDENCE" ? "NO EVIDENCE YET" : chainStatus.chain_integrity;
-                  const bg = !hasEvents ? "rgba(6,182,212,0.1)" : isVerified ? "rgba(0,229,160,0.1)" : "rgba(255,59,92,0.1)";
-                  const color = !hasEvents ? "var(--accent-cyan)" : isVerified ? "var(--accent-green)" : "var(--accent-red)";
-                  return (
-                    <div style={{ padding: "6px 14px", background: bg, borderRadius: 8, fontSize: 12, fontWeight: 700, color, display: "flex", alignItems: "center", gap: 6 }}>
-                      {isVerified ? <CheckCircle2 style={{ width: 13, height: 13 }} /> : <AlertTriangle style={{ width: 13, height: 13 }} />} {label}
-                    </div>
-                  );
-                })()}
-                <div style={{ padding: "6px 14px", background: "var(--bg-secondary)", borderRadius: 8, fontSize: 11 }}>
-                  {chainStatus.total_events} {chainStatus.total_events === 1 ? "event" : "events"}
-                </div>
-                {chainStatus.merkle_root && (
-                  <div style={{ padding: "6px 14px", background: "var(--bg-secondary)", borderRadius: 8, fontSize: 10, fontFamily: "monospace" }}>
-                    Root: {chainStatus.merkle_root.slice(0, 16)}...
-                  </div>
-                )}
-              </div>
-            )}
-            <div style={{ fontSize: 11, fontFamily: "'JetBrains Mono', monospace" }}>
-              {chain.slice(0, 8).map((c) => (
-                <div key={c.event_id} style={{ display: "flex", gap: 8, padding: "4px 0", borderBottom: "1px solid var(--border-subtle)", alignItems: "center" }}>
-                  <span style={{ color: c.hash_linked ? "var(--accent-green)" : "var(--accent-yellow)", display: "inline-flex", alignItems: "center" }}>
-                    {c.hash_linked
-                      ? <CheckCircle2 style={{ width: 12, height: 12 }} />
-                      : <AlertTriangle style={{ width: 12, height: 12 }} />}
-                  </span>
-                  <span style={{ color: "var(--accent-purple)", minWidth: 110 }}>{c.event_hash}</span>
-                  <span style={{ color: "var(--text-muted)" }}>←</span>
-                  <span style={{ color: "var(--text-muted)", minWidth: 110 }}>{c.previous_hash}</span>
-                  <span style={{ color: "var(--text-secondary)", flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                    {c.agent_name}
-                  </span>
-                </div>
-              ))}
-            </div>
-          </div>
+            </CardContent>
+          </Card>
         </div>
       </div>
     </div>
