@@ -12,6 +12,6 @@ cryptography>=42.0.0
 bcrypt>=4.2.1
 python-multipart>=0.0.31
 python-dotenv>=1.2.2
-sentry-sdk[fastapi]>=2.14.0
+sentry-sdk[fastapi]>=3.1.0
 alembic>=1.13.0
 redis>=5.0.0
