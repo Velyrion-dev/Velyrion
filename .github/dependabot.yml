@@ -2,24 +2,61 @@ version: 2
 updates:
   - package-ecosystem: "pip"
     directory: "/backend"
+    target-branch: "dev"
     schedule:
       interval: "weekly"
       day: "monday"
     open-pull-requests-limit: 5
     labels: ["dependencies", "backend"]
+    groups:
+      backend-minor-and-patch:
+        update-types: ["minor", "patch"]
 
   - package-ecosystem: "npm"
     directory: "/frontend"
+    target-branch: "dev"
     schedule:
       interval: "weekly"
       day: "monday"
     open-pull-requests-limit: 5
     labels: ["dependencies", "frontend"]
+    groups:
+      react:
+        patterns:
+          - "react"
+          - "react-dom"
+          - "@types/react"
+          - "@types/react-dom"
+      nextjs:
+        patterns:
+          - "next"
+          - "eslint-config-next"
+      frontend-minor-and-patch:
+        update-types: ["minor", "patch"]
+        exclude-patterns:
+          - "react"
+          - "react-dom"
+          - "@types/react"
+          - "@types/react-dom"
+          - "next"
+          - "eslint-config-next"
+    ignore:
+      # Major v9 rewrites Table API (useReactTable / getCoreRowModel / ColumnDef); upgrade in a dedicated refactor PR.
+      - dependency-name: "@tanstack/react-table"
+        update-types: ["version-update:semver-major"]
+      # eslint-config-next@16.x restricts peer typescript to >=4.8.4 <6.1.0.
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: "github-actions"
     directory: "/"
+    target-branch: "dev"
     schedule:
       interval: "weekly"
       day: "monday"
     open-pull-requests-limit: 3
     labels: ["dependencies", "ci"]
+    groups:
+      github-actions:
+        patterns:
+          - "*"
