@@ -592,7 +592,7 @@ def test_multicloud_refund_hitl_resume_mcp_parity_workload_oidc_quota_and_sample
     from datetime import datetime, timedelta, timezone
     from cryptography.hazmat.primitives.asymmetric import rsa
     from cryptography.hazmat.primitives import serialization
-    from jose import jwt as jose_jwt
+    import jwt as pyjwt
     from models import Organization
 
     def _b64u(n: int) -> str:
@@ -712,7 +712,7 @@ def test_multicloud_refund_hitl_resume_mcp_parity_workload_oidc_quota_and_sample
             wp_id = r_wp.json()["provider_id"]
 
             now = datetime.now(timezone.utc)
-            assertion = jose_jwt.encode(
+            assertion = pyjwt.encode(
                 {
                     "iss": "https://oidc.eks.us-east-1.amazonaws.com/id/EXAMPLEDEMO",
                     "aud": "velyrion",

@@ -1,23 +1,50 @@
 "use client";
 import { useEffect, useState } from "react";
-import { api, Agent, AuditEvent } from "@/lib/api";
-import { Coins } from "lucide-react";
+import { api, type Agent, type AuditEvent } from "@/lib/api";
+import { PageHeader } from "@/components/ui/page-header";
+import { StatCard } from "@/components/ui/stat-card";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Badge, statusBadgeVariant } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Select } from "@/components/ui/input";
+import { cn } from "@/lib/utils";
+import { Coins, History } from "lucide-react";
 
 interface ReplayData {
   session: {
-    agent_id: string; agent_name: string; total_events: number;
-    total_tokens: number; total_cost_usd: number; avg_confidence: number;
-    risk_breakdown: Record<string, number>; first_event: string; last_event: string;
+    agent_id: string;
+    agent_name: string;
+    total_events: number;
+    total_tokens: number;
+    total_cost_usd: number;
+    avg_confidence: number;
+    risk_breakdown: Record<string, number>;
+    first_event: string;
+    last_event: string;
   };
   timeline: AuditEvent[];
-  violations: { violation_id: number; type: string; description: string; severity: string; action_taken: string; resolved?: boolean; created_at: string }[];
-  anomalies: { anomaly_id: number; type: string; description: string; risk_level: string; detected_at: string }[];
+  violations: {
+    violation_id: number;
+    type: string;
+    description: string;
+    severity: string;
+    action_taken: string;
+    resolved?: boolean;
+    created_at: string;
+  }[];
+  anomalies: {
+    anomaly_id: number;
+    type: string;
+    description: string;
+    risk_level: string;
+    detected_at: string;
+  }[];
   empty_reason?: string | null;
 }
 
 function formatTS(ts: string) {
   const d = new Date(ts);
-  return `${d.toLocaleString("en-US", { month: "short" })} ${d.getDate()}, ${String(d.getHours()).padStart(2,"0")}:${String(d.getMinutes()).padStart(2,"0")}:${String(d.getSeconds()).padStart(2,"0")}`;
+  return `${d.toLocaleString("en-US", { month: "short" })} ${d.getDate()}, ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}:${String(d.getSeconds()).padStart(2, "0")}`;
 }
 
 export default function ReplayPage() {
@@ -32,8 +59,12 @@ export default function ReplayPage() {
   const [isPlaying, setIsPlaying] = useState(false);
 
   useEffect(() => {
-    api.getAgents()
-      .then((list) => { setAgents(list); setAgentsError(null); })
+    api
+      .getAgents()
+      .then((list) => {
+        setAgents(list);
+        setAgentsError(null);
+      })
       .catch((err) => setAgentsError(err instanceof Error ? err.message : "Failed to load agents"));
   }, []);
 
@@ -46,8 +77,7 @@ export default function ReplayPage() {
     if (!agentId) return;
     setLoading(true);
     try {
-      const data = await api.getAgentReplay(agentId);
-      setReplay(data);
+      setReplay(await api.getAgentReplay(agentId));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unable to load forensic replay for this agent.");
     } finally {
@@ -55,188 +85,224 @@ export default function ReplayPage() {
     }
   };
 
-  // Auto-play: step through timeline
   useEffect(() => {
     if (!isPlaying || !replay) return;
-    if (playingIdx >= replay.timeline.length - 1) { setIsPlaying(false); return; }
-    const timer = setTimeout(() => setPlayingIdx(i => i + 1), 800);
+    if (playingIdx >= replay.timeline.length - 1) {
+      setIsPlaying(false);
+      return;
+    }
+    const timer = setTimeout(() => setPlayingIdx((i) => i + 1), 800);
     return () => clearTimeout(timer);
   }, [isPlaying, playingIdx, replay]);
 
-  const startReplay = () => { setPlayingIdx(0); setIsPlaying(true); };
-  const stopReplay = () => setIsPlaying(false);
-
   return (
-    <div>
-      <div className="page-header">
-        <div>
-          <h1>Agent Replay & Forensics</h1>
-          <p>Step-by-step investigation of any agent&apos;s complete action history</p>
-        </div>
-      </div>
+    <div className="space-y-5">
+      <PageHeader
+        title="Agent Replay & Forensics"
+        description="Step-by-step investigation of any agent's complete action history"
+      />
 
-      {/* Agent Selector */}
-      <div className="search-bar" style={{ display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
-        <select className="filter-select" value={selectedAgent} onChange={e => loadReplay(e.target.value)}
-          style={{ width: "100%", maxWidth: 360 }}>
+      <div className="flex flex-wrap items-center gap-3">
+        <Select
+          className="w-full max-w-sm"
+          value={selectedAgent}
+          onChange={(e) => loadReplay(e.target.value)}
+          aria-label="Select agent to replay"
+        >
           <option value="">Select an agent to replay...</option>
-          {agents.map(a => (
+          {agents.map((a) => (
             <option key={a.agent_id} value={a.agent_id}>
               {a.agent_name} ({a.agent_id}) — {a.status}
             </option>
           ))}
-        </select>
+        </Select>
         {replay && replay.timeline.length > 0 && !isPlaying && (
-          <button className="btn btn-success btn-sm" onClick={startReplay}>Play Replay</button>
+          <Button
+            variant="success"
+            size="sm"
+            onClick={() => {
+              setPlayingIdx(0);
+              setIsPlaying(true);
+            }}
+          >
+            Play Replay
+          </Button>
         )}
         {isPlaying && (
-          <button className="btn btn-ghost btn-sm" onClick={stopReplay}>Pause</button>
+          <Button variant="outline" size="sm" onClick={() => setIsPlaying(false)}>
+            Pause
+          </Button>
         )}
         {replay && (
-          <span className="timestamp">{replay.timeline.length} events · {replay.violations.length} violations</span>
+          <span className="timestamp">
+            {replay.timeline.length} events · {replay.violations.length} violations
+          </span>
         )}
         {selectedAgent && !loading && error && (
-          <button className="btn btn-secondary btn-sm" onClick={() => loadReplay(selectedAgent)}>Retry</button>
+          <Button variant="secondary" size="sm" onClick={() => loadReplay(selectedAgent)}>
+            Retry
+          </Button>
         )}
       </div>
 
       {agentsError && (
-        <div className="card" style={{ padding: "12px 16px", marginBottom: 16, borderColor: "rgba(239,68,68,0.35)", color: "var(--accent-red)", fontSize: 13 }}>
+        <div className="rounded-lg border border-red-500/35 bg-red-500/10 px-4 py-3 text-[13px] text-red-400">
           Could not load agent list: {agentsError}
         </div>
       )}
 
       {error && (
-        <div className="card" style={{ padding: "14px 18px", marginBottom: 16, borderColor: "rgba(239,68,68,0.35)", background: "rgba(239,68,68,0.08)", display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
-          <div>
-            <div style={{ fontWeight: 700, fontSize: 13, color: "var(--accent-red)" }}>Replay unavailable</div>
-            <div style={{ fontSize: 12, color: "var(--text-secondary)", marginTop: 2 }}>{error}</div>
-          </div>
-          {selectedAgent && (
-            <button className="btn btn-secondary btn-sm" onClick={() => loadReplay(selectedAgent)}>Retry</button>
-          )}
-        </div>
+        <Card className="border-red-500/35 bg-red-500/[0.08]">
+          <CardContent className="flex flex-wrap items-center justify-between gap-3 p-4">
+            <div>
+              <div className="text-[13px] font-bold text-red-400">Replay unavailable</div>
+              <div className="mt-0.5 text-xs text-[var(--text-secondary)]">{error}</div>
+            </div>
+            {selectedAgent && (
+              <Button variant="secondary" size="sm" onClick={() => loadReplay(selectedAgent)}>
+                Retry
+              </Button>
+            )}
+          </CardContent>
+        </Card>
       )}
 
-      {loading && <div style={{ textAlign: "center", padding: 60, color: "var(--text-muted)" }}>Loading forensic data...</div>}
+      {loading && (
+        <div className="py-14 text-center text-sm text-[var(--text-muted)]">Loading forensic data...</div>
+      )}
 
       {replay && replay.timeline.length === 0 && (
-        <div className="card" style={{ padding: 48, textAlign: "center", color: "var(--text-muted)", marginBottom: 20 }}>
-          <h3 style={{ margin: "0 0 8px", color: "var(--text-primary)" }}>No replayable events for {replay.session.agent_name}</h3>
-          <p style={{ margin: 0, fontSize: 13 }}>
-            {replay.empty_reason || "No audit events have been recorded for this agent yet."}
-          </p>
-        </div>
+        <Card>
+          <CardContent className="py-12 text-center text-[var(--text-muted)]">
+            <h3 className="mb-1.5 text-base font-semibold text-[var(--text-primary)]">
+              No replayable events for {replay.session.agent_name}
+            </h3>
+            <p className="text-xs">
+              {replay.empty_reason || "No audit events have been recorded for this agent yet."}
+            </p>
+          </CardContent>
+        </Card>
       )}
 
       {replay && replay.timeline.length > 0 && (
         <>
-          {/* Session Summary Cards */}
-          <div className="stats-grid" style={{ marginBottom: 24 }}>
-            <div className="stat-card">
-              <div className="stat-label">Total Events</div>
-              <div className="stat-value">{replay.session.total_events}</div>
-            </div>
-            <div className="stat-card" style={{ borderColor: "var(--accent-cyan)" }}>
-              <div className="stat-label">Total Tokens</div>
-              <div className="stat-value">{replay.session.total_tokens.toLocaleString()}</div>
-            </div>
-            <div className="stat-card" style={{ borderColor: "var(--accent-green)" }}>
-              <div className="stat-label">Avg Confidence</div>
-              <div className="stat-value">{(replay.session.avg_confidence * 100).toFixed(0)}%</div>
-            </div>
-            <div className="stat-card" style={{ borderColor: "var(--accent-yellow)" }}>
-              <div className="stat-label">Total Cost</div>
-              <div className="stat-value">${replay.session.total_cost_usd.toFixed(2)}</div>
-            </div>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <StatCard accent="blue" label="Total Events" value={replay.session.total_events} />
+            <StatCard
+              accent="cyan"
+              label="Total Tokens"
+              value={replay.session.total_tokens.toLocaleString()}
+            />
+            <StatCard
+              accent="green"
+              label="Avg Confidence"
+              value={`${(replay.session.avg_confidence * 100).toFixed(0)}%`}
+            />
+            <StatCard
+              accent="yellow"
+              label="Total Cost"
+              value={`$${replay.session.total_cost_usd.toFixed(2)}`}
+            />
           </div>
 
-          {/* Risk Breakdown */}
-          <div className="card" style={{ padding: 16, marginBottom: 24 }}>
-            <h3 style={{ margin: "0 0 12px", fontSize: 15 }}>Risk Distribution</h3>
-            <div style={{ display: "flex", gap: 16 }}>
+          <Card>
+            <CardHeader>
+              <CardTitle>Risk Distribution</CardTitle>
+            </CardHeader>
+            <CardContent className="flex flex-wrap gap-5">
               {Object.entries(replay.session.risk_breakdown).map(([level, count]) => (
-                <div key={level} style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                  <span className={`badge badge-${level.toLowerCase()}`}>{level}</span>
-                  <span style={{ fontWeight: 700, fontSize: 18 }}>{count}</span>
+                <div key={level} className="flex items-center gap-2">
+                  <Badge variant={statusBadgeVariant(level)}>{level}</Badge>
+                  <span className="text-lg font-bold tabular-nums">{count}</span>
                 </div>
               ))}
-            </div>
-          </div>
+            </CardContent>
+          </Card>
 
-          {/* Forensic Timeline */}
-          <div className="card" style={{ padding: 0 }}>
-            <div style={{ padding: "16px 20px", borderBottom: "1px solid var(--border-color)" }}>
-              <h3 style={{ margin: 0, fontSize: 15 }}>Forensic Timeline — {replay.session.agent_name}</h3>
-            </div>
-            <div style={{ maxHeight: 600, overflowY: "auto" }}>
+          <Card className="overflow-hidden">
+            <CardHeader className="border-b border-[var(--border-subtle)] py-3.5">
+              <CardTitle>Forensic Timeline — {replay.session.agent_name}</CardTitle>
+            </CardHeader>
+            <div className="max-h-[600px] divide-y divide-[var(--border-subtle)] overflow-y-auto">
               {replay.timeline.map((event, idx) => {
                 const isActive = playingIdx === idx;
                 const isPast = playingIdx > idx;
                 const isExpanded = expandedEvent === String(event.event_id);
 
                 return (
-                  <div key={event.event_id}
+                  <div
+                    key={event.event_id}
                     onClick={() => setExpandedEvent(isExpanded ? null : String(event.event_id))}
-                    style={{
-                      padding: "12px 20px",
-                      borderBottom: "1px solid var(--border-color)",
-                      cursor: "pointer",
-                      background: isActive ? "rgba(99, 102, 241, 0.15)" : isPast ? "rgba(99, 102, 241, 0.05)" : "transparent",
-                      borderLeft: isActive ? "3px solid var(--accent-purple)" : "3px solid transparent",
-                      transition: "all 0.3s ease",
-                      opacity: playingIdx >= 0 && !isPast && !isActive ? 0.3 : 1,
-                    }}>
-                    {/* Event Row */}
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
-                      <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", minWidth: 0, flex: "1 1 220px" }}>
-                        <span style={{ color: "var(--text-muted)", fontSize: 11, fontFamily: "monospace" }}>
+                    className={cn(
+                      "cursor-pointer border-l-[3px] px-5 py-3 transition-colors",
+                      isActive
+                        ? "border-l-violet-500 bg-indigo-500/15"
+                        : isPast
+                        ? "border-l-transparent bg-indigo-500/[0.05]"
+                        : "border-l-transparent hover:bg-blue-500/[0.03]",
+                      playingIdx >= 0 && !isPast && !isActive && "opacity-30"
+                    )}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex min-w-0 flex-[1_1_220px] flex-wrap items-center gap-2.5">
+                        <span className="font-mono text-[11px] text-[var(--text-muted)]">
                           #{idx + 1}
                         </span>
-                        <span style={{ fontSize: 12, color: "var(--text-muted)" }}>
+                        <span className="text-xs text-[var(--text-muted)] tabular-nums">
                           {formatTS(event.timestamp)}
                         </span>
-                        <code style={{ fontSize: 11, padding: "2px 6px", borderRadius: 4, background: "var(--bg-secondary)", color: "var(--accent-cyan)" }}>
+                        <code className="rounded bg-[var(--bg-secondary)] px-1.5 py-0.5 text-[11px] text-cyan-400">
                           {event.tool_used}
                         </code>
-                        <span style={{ fontSize: 13, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: "100%" }}>
+                        <span className="max-w-full truncate text-[13px] text-[var(--text-primary)]">
                           {event.task_description}
                         </span>
                       </div>
-                      <div style={{ display: "flex", alignItems: "center", gap: 10, flexShrink: 0 }}>
-                        <span style={{ fontWeight: 700, fontSize: 13, color: event.confidence_score >= 0.8 ? "var(--accent-green)" : event.confidence_score >= 0.6 ? "var(--accent-yellow)" : "var(--accent-red)" }}>
+                      <div className="flex shrink-0 items-center gap-2.5">
+                        <span
+                          className={cn(
+                            "text-[13px] font-bold tabular-nums",
+                            event.confidence_score >= 0.8
+                              ? "text-emerald-400"
+                              : event.confidence_score >= 0.6
+                              ? "text-amber-400"
+                              : "text-red-400"
+                          )}
+                        >
                           {(event.confidence_score * 100).toFixed(0)}%
                         </span>
-                        <span style={{ fontSize: 11, color: "var(--text-muted)" }}>{event.duration_ms}ms</span>
-                        <span className={`badge badge-${event.risk_level.toLowerCase()}`}>{event.risk_level}</span>
-                        <span style={{ fontSize: 11, color: "var(--text-muted)" }}>{isExpanded ? "▲" : "▼"}</span>
+                        <span className="text-[11px] text-[var(--text-muted)] tabular-nums">
+                          {event.duration_ms}ms
+                        </span>
+                        <Badge variant={statusBadgeVariant(event.risk_level)}>
+                          {event.risk_level}
+                        </Badge>
+                        <span className="text-[11px] text-[var(--text-muted)]">
+                          {isExpanded ? "▲" : "▼"}
+                        </span>
                       </div>
                     </div>
 
-                    {/* Expanded Details */}
                     {isExpanded && (
-                      <div style={{
-                        marginTop: 12, padding: 16, background: "var(--bg-primary)",
-                        borderRadius: 8, border: "1px solid var(--border-color)",
-                      }}>
-                        <div className="responsive-grid-2" style={{ gap: 16, fontSize: 13 }}>
+                      <div className="mt-3 space-y-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-primary)] p-4">
+                        <div className="grid grid-cols-1 gap-4 text-[13px] md:grid-cols-2">
                           <div>
-                            <strong style={{ color: "var(--accent-cyan)" }}>Input:</strong>
-                            <pre style={{ marginTop: 4, whiteSpace: "pre-wrap", color: "var(--text-muted)", fontSize: 11, maxHeight: 120, overflow: "auto" }}>
+                            <strong className="text-cyan-400">Input:</strong>
+                            <pre className="mt-1 max-h-32 overflow-auto whitespace-pre-wrap text-[11px] text-[var(--text-muted)]">
                               {event.input_data || "(metadata-only event — no input payload captured)"}
                             </pre>
                           </div>
                           <div>
-                            <strong style={{ color: "var(--accent-green)" }}>Output:</strong>
-                            <pre style={{ marginTop: 4, whiteSpace: "pre-wrap", color: "var(--text-muted)", fontSize: 11, maxHeight: 120, overflow: "auto" }}>
+                            <strong className="text-emerald-400">Output:</strong>
+                            <pre className="mt-1 max-h-32 overflow-auto whitespace-pre-wrap text-[11px] text-[var(--text-muted)]">
                               {event.output_data || "(metadata-only event — no output payload captured)"}
                             </pre>
                           </div>
                         </div>
-                        <div style={{ marginTop: 12, display: "flex", gap: 24, fontSize: 12, color: "var(--text-muted)" }}>
+                        <div className="flex flex-wrap gap-5 text-xs text-[var(--text-muted)]">
                           <span>Event ID: {event.event_id}</span>
-                          <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
-                            <Coins size={12} /> Tokens: {event.token_cost.toLocaleString()}
+                          <span className="inline-flex items-center gap-1">
+                            <Coins className="h-3 w-3" /> Tokens: {event.token_cost.toLocaleString()}
                           </span>
                           <span>Cost: ${event.compute_cost_usd.toFixed(4)}</span>
                           <span>HITL: {event.human_in_loop ? "Yes" : "No"}</span>
@@ -247,38 +313,45 @@ export default function ReplayPage() {
                 );
               })}
             </div>
-          </div>
+          </Card>
 
-          {/* Violations & Anomalies */}
           {(replay.violations.length > 0 || replay.anomalies.length > 0) && (
-            <div className="responsive-grid-2" style={{ gap: 20, marginTop: 20 }}>
+            <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
               {replay.violations.length > 0 && (
-                <div className="card" style={{ padding: 20 }}>
-                  <h3 style={{ fontSize: 15, marginBottom: 12 }}>Violations ({replay.violations.length})</h3>
-                  {replay.violations.map((v) => (
-                    <div key={v.violation_id} style={{ padding: "8px 0", borderBottom: "1px solid var(--border-color)", fontSize: 13 }}>
-                      <div style={{ display: "flex", justifyContent: "space-between" }}>
-                        <span className={`badge badge-${v.severity.toLowerCase()}`}>{v.severity}</span>
-                        <span style={{ color: "var(--text-muted)", fontSize: 11 }}>{v.action_taken}</span>
+                <Card>
+                  <CardHeader>
+                    <CardTitle>Violations ({replay.violations.length})</CardTitle>
+                  </CardHeader>
+                  <CardContent className="divide-y divide-[var(--border-subtle)] pt-0">
+                    {replay.violations.map((v) => (
+                      <div key={v.violation_id} className="py-2.5 text-[13px]">
+                        <div className="flex items-center justify-between gap-2">
+                          <Badge variant={statusBadgeVariant(v.severity)}>{v.severity}</Badge>
+                          <span className="text-[11px] text-[var(--text-muted)]">{v.action_taken}</span>
+                        </div>
+                        <p className="mt-1 text-xs text-[var(--text-muted)]">{v.description}</p>
                       </div>
-                      <p style={{ margin: "4px 0 0", color: "var(--text-muted)", fontSize: 12 }}>{v.description}</p>
-                    </div>
-                  ))}
-                </div>
+                    ))}
+                  </CardContent>
+                </Card>
               )}
               {replay.anomalies.length > 0 && (
-                <div className="card" style={{ padding: 20 }}>
-                  <h3 style={{ fontSize: 15, marginBottom: 12 }}>Anomalies ({replay.anomalies.length})</h3>
-                  {replay.anomalies.map((a) => (
-                    <div key={a.anomaly_id} style={{ padding: "8px 0", borderBottom: "1px solid var(--border-color)", fontSize: 13 }}>
-                      <div style={{ display: "flex", justifyContent: "space-between" }}>
-                        <span className={`badge badge-${a.risk_level.toLowerCase()}`}>{a.risk_level}</span>
-                        <span style={{ color: "var(--accent-yellow)" }}>{a.type}</span>
+                <Card>
+                  <CardHeader>
+                    <CardTitle>Anomalies ({replay.anomalies.length})</CardTitle>
+                  </CardHeader>
+                  <CardContent className="divide-y divide-[var(--border-subtle)] pt-0">
+                    {replay.anomalies.map((a) => (
+                      <div key={a.anomaly_id} className="py-2.5 text-[13px]">
+                        <div className="flex items-center justify-between gap-2">
+                          <Badge variant={statusBadgeVariant(a.risk_level)}>{a.risk_level}</Badge>
+                          <span className="text-xs text-amber-400">{a.type}</span>
+                        </div>
+                        <p className="mt-1 text-xs text-[var(--text-muted)]">{a.description}</p>
                       </div>
-                      <p style={{ margin: "4px 0 0", color: "var(--text-muted)", fontSize: 12 }}>{a.description}</p>
-                    </div>
-                  ))}
-                </div>
+                    ))}
+                  </CardContent>
+                </Card>
               )}
             </div>
           )}
@@ -286,10 +359,14 @@ export default function ReplayPage() {
       )}
 
       {!replay && !loading && !error && !selectedAgent && (
-        <div style={{ textAlign: "center", padding: 80, color: "var(--text-muted)" }}>
-          <div style={{ fontSize: 48, marginBottom: 16 }}></div>
-          <h3>Select an agent to begin forensic replay</h3>
-          <p>Step through every action, inspect inputs/outputs, and identify incidents.</p>
+        <div className="py-20 text-center text-[var(--text-muted)]">
+          <History className="mx-auto mb-3 h-10 w-10 opacity-40" />
+          <h3 className="mb-1 text-sm font-semibold text-[var(--text-primary)]">
+            Select an agent to begin forensic replay
+          </h3>
+          <p className="text-xs">
+            Step through every action, inspect inputs/outputs, and identify incidents.
+          </p>
         </div>
       )}
     </div>
